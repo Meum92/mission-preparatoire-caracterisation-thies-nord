@@ -497,9 +497,25 @@ with o_carte:
     from streamlit_folium import st_folium
 
     pts = df.dropna(subset=["lat", "lon"])
-    choix = st.radio("Afficher", ["Ménages recrutés", "Toutes les visites"], horizontal=True)
+    k1, k2 = st.columns([2, 3])
+    choix = k1.radio("Afficher", ["Ménages recrutés", "Toutes les visites"], horizontal=True)
     if choix == "Ménages recrutés":
         pts = pts[pts["recrute"]]
+    # zones proposees : chaque pole puis chaque commune, dans l'ordre du referentiel
+    zones = {}
+    for p, nom_p in POLES.items():
+        cs = [c for c in communes if COMMUNES[c][2] == p]
+        if cs:
+            zones[nom_p] = cs
+            for c in cs:
+                zones[f"   {COMMUNES[c][0]}"] = [c]
+    zones["Toutes les zones"] = list(communes)
+    # par defaut : le pole qui a le plus de points
+    compte = {z: int(pts["commune"].isin(cs).sum()) for z, cs in zones.items() if z in POLES.values()}
+    defaut = max(compte, key=compte.get) if compte else "Toutes les zones"
+    zone = k2.selectbox("Zoomer sur", list(zones), index=list(zones).index(defaut),
+                        format_func=lambda z: z.replace("   ", "↳ "))
+    vue = pts[pts["commune"].isin(zones[zone])]
     if pts.empty:
         attente("Aucune position GPS dans la sélection.")
     else:
@@ -522,8 +538,14 @@ with o_carte:
                         f"Enquêteur : {r['enqueteur']}", max_width=260)).add_to(g)
             g.add_to(carte)
         folium.LayerControl(collapsed=False).add_to(carte)
-        carte.fit_bounds([[pts["lat"].min(), pts["lon"].min()], [pts["lat"].max(), pts["lon"].max()]])
-        st_folium(carte, height=620, width="stretch", returned_objects=[])
+        if not vue.empty:
+            carte.fit_bounds([[vue["lat"].min(), vue["lon"].min()], [vue["lat"].max(), vue["lon"].max()]],
+                             padding=(20, 20), max_zoom=16)
+        else:
+            cs = zones[zone]
+            carte.fit_bounds([[min(COMMUNES[c][3] for c in cs) - .02, min(COMMUNES[c][4] for c in cs) - .02],
+                              [max(COMMUNES[c][3] for c in cs) + .02, max(COMMUNES[c][4] for c in cs) + .02]])
+        st_folium(carte, height=620, width="stretch", returned_objects=[], key=f"carte_{zone}")
         st.caption(f"{len(pts)} points · bleu élevé, orange moyen, vert faible, gris non recruté")
 
 # ---------------- Quartiers
