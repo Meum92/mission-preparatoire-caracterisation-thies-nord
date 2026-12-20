@@ -3,8 +3,8 @@
 Mission preparatoire SEGU, 21 au 27 decembre 2026.
 Lit les soumissions du formulaire Kobo « Recrutement des menages » et suit
 l'avancement par commune et par standing, la qualite des fiches, la carte des
-menages et les quartiers profiles. Sans jeton Kobo, un jeu de demonstration
-permet de verifier l'application.
+menages et les quartiers profiles. Sans jeton Kobo, un export peut etre
+importe a la main.
 """
 import io
 import re
@@ -80,8 +80,6 @@ st.markdown(f"""
   .fiche .s {{ font-size: 12px; color: {TEXTE_DOUX}; }}
   .attente {{ background: {SURFACE}; border: 1px dashed {BORDURE}; border-radius: 10px;
               padding: 34px 20px; text-align: center; color: {TEXTE_DOUX}; font-size: 14px; }}
-  .demo {{ background: #3A2E12; border: 1px solid #F4A93B; color: #F4D9A0; border-radius: 8px;
-           padding: 8px 14px; font-size: 13px; margin-bottom: 12px; }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -157,68 +155,6 @@ def secrets_kobo():
         sec = {}
     return {"url": sec.get("url", URL_KOBO), "token": sec.get("token", ""),
             "uid": sec.get("uid_recrutement", UID_RECRUTEMENT)}
-
-
-@st.cache_data
-def jeu_demo(n_jours=4, graine=7):
-    """Soumissions fictives au format du formulaire, pour tester l'application."""
-    rng = np.random.default_rng(graine)
-    enqueteurs = {c: [f"Enquêteur {c}-{i}" for i in (1, 2)] for c in COMMUNES}
-    lignes = []
-    debut = pd.Timestamp("2026-12-21")
-    for code, (nom, dep, pole, lat, lon) in COMMUNES.items():
-        part = rng.uniform(0.35, 1.05)
-        quartiers = {s: [f"Quartier {s}{k} {nom.split()[0]}" for k in range(1, 4)] for s in "EMF"}
-        for s, cible in CIBLE_TITULAIRES.items():
-            for statut, n in (("titulaire", int(cible * part)),
-                              ("reserve", int(CIBLE_RESERVE * cible / 100 * part))):
-                for i in range(n):
-                    qi = int(rng.integers(0, 3))
-                    q = quartiers[s][qi] if rng.random() > 0.1 or s != "E" else quartiers[s][0]
-                    qi = qi * 2 + 1
-                    jour = debut + pd.Timedelta(days=int(rng.integers(0, n_jours)))
-                    consent = rng.random() > 0.08
-                    elig = consent and rng.random() > 0.06
-                    num = i + 1 if statut == "titulaire" else cible + i + 1
-                    tel = "7" + "".join(map(str, rng.integers(0, 10, 8)))
-                    if rng.random() < 0.03:
-                        tel = tel[:6]
-                    la = lat + (qi - 3) * 0.004 + rng.normal(0, 0.0015)
-                    lo = lon + (s == "E") * 0.01 - (s == "F") * 0.01 + rng.normal(0, 0.0015)
-                    gps = "" if rng.random() < 0.02 else f"{la:.6f} {lo:.6f} 20 {rng.integers(3, 30)}"
-                    lignes.append({
-                        "g_loc/enqueteur": rng.choice(enqueteurs[code]),
-                        "g_loc/date_visite": jour.date().isoformat(),
-                        "g_loc/pole": pole, "g_loc/departement": dep,
-                        "g_loc/commune": code, "g_loc/quartier": q, "g_loc/standing": s,
-                        "g_loc/gps": gps,
-                        "g_consent/adulte_present": "oui",
-                        "g_consent/consentement": "oui" if consent else "non",
-                        "g_consent/motif_refus": "" if consent else rng.choice(list(LIBELLES["motif_refus"])),
-                        "g_rep/nom_chef": f"Chef {code}{s}{i}", "g_rep/nom_repondant": f"Répondant {i}",
-                        "g_rep/tel1": tel,
-                        "g_comp/nb_total": (nb := int(rng.integers(3, 16))),
-                        "g_comp/nb_repas": nb + int(rng.integers(0, 3)) if rng.random() > .02 else 1,
-                        "g_gest/mode_evacuation": rng.choice(
-                            ["camion", "bac", "charrette", "depot_sauvage", "brulage"],
-                            p=[.35, .2, .25, .12, .08]),
-                        "g_elig/resident_periode": "oui" if elig else "non",
-                        "g_elig/evenement_prevu": "non",
-                        "g_elig/activite_domicile": "non",
-                        "g_elig/accepte_sac": "oui", "g_elig/accepte_passage": "oui",
-                        "eligible": "oui" if elig else "non",
-                        "g_code/statut_menage": statut if elig else "",
-                        "g_code/num_ordre": num if elig else np.nan,
-                        "code_menage": f"{code}-{s}-{num:02d}" if elig else "",
-                        "g_code/heure_passage": rng.choice(list(LIBELLES["heure_passage"])) if elig else "",
-                        "_submission_time": (jour + pd.Timedelta(hours=int(rng.integers(9, 19)))).isoformat(),
-                        "_id": len(lignes) + 1,
-                    })
-    df = pd.DataFrame(lignes)
-    # deux doublons de code pour montrer le controle
-    if len(df) > 10:
-        df.loc[df.index[5], "code_menage"] = df.loc[df.index[4], "code_menage"]
-    return df
 
 
 # =====================================================================
@@ -361,9 +297,9 @@ st.sidebar.caption("Mission préparatoire SEGU, 21 au 27 décembre 2026")
 
 sec = secrets_kobo()
 st.sidebar.header("Source")
-source = st.sidebar.radio("Données", ["KoboToolbox", "Fichier exporté", "Démonstration"],
-                          index=0 if sec["token"] else 2, label_visibility="collapsed")
-brut, maj, est_demo = None, None, False
+source = st.sidebar.radio("Données", ["KoboToolbox", "Fichier exporté"],
+                          index=0, label_visibility="collapsed")
+brut, maj = None, None
 
 if source == "KoboToolbox":
     token = sec["token"] or st.sidebar.text_input("Jeton d'API Kobo", type="password",
@@ -380,8 +316,6 @@ elif source == "Fichier exporté":
     f = st.sidebar.file_uploader("Export Kobo (XLSX ou CSV, noms XML)", type=["xlsx", "csv"])
     if f:
         brut, maj = lire_fichier(f), pd.Timestamp.now()
-else:
-    brut, maj, est_demo = jeu_demo(), pd.Timestamp.now(), True
 
 bandeau("Suivi du recrutement des ménages MODECOM",
         "Pôles Thiès et Nord / Saint-Louis · 13 communes · cible 1 300 titulaires "
@@ -389,13 +323,8 @@ bandeau("Suivi du recrutement des ménages MODECOM",
 
 if brut is None or brut.empty:
     attente("Aucune donnée chargée. Coller le jeton d'API Kobo dans la barre latérale "
-            "(ou dans les secrets), importer un export, ou choisir « Démonstration ».")
+            "(ou dans les secrets de l'application), ou importer un export Kobo.")
     st.stop()
-
-if est_demo:
-    st.markdown("<div class='demo'>Mode démonstration : données fictives générées pour tester "
-                "l'application. Passer sur KoboToolbox dès que le jeton est disponible.</div>",
-                unsafe_allow_html=True)
 
 df_tout = normaliser(brut)
 
