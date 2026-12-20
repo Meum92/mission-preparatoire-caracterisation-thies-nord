@@ -291,10 +291,12 @@ bandeau("Suivi du recrutement des ménages MODECOM",
         "Pôles Thiès et Nord / Saint-Louis · 13 communes · cible 1 300 titulaires "
         "(20 / 40 / 40 par commune) et 130 ménages de réserve")
 
-if brut is None or brut.empty:
-    attente("Aucune donnée chargée. Coller le jeton d'API Kobo dans la barre latérale "
-            "(ou dans les secrets de l'application), ou importer un export Kobo.")
-    st.stop()
+sans_donnees = brut is None or brut.empty
+if sans_donnees:
+    st.info("Aucune fiche reçue pour l'instant. Les tableaux se rempliront dès que le jeton "
+            "d'API Kobo sera saisi (barre latérale ou secrets de l'application) et que les "
+            "premières fiches seront envoyées.")
+    brut = pd.DataFrame()
 
 df_tout = normaliser(brut)
 
@@ -378,7 +380,9 @@ with o_av:
     with g2:
         rubrique("Rythme de recrutement")
         j = rec.groupby(["jour", "pole_nom"]).size().reset_index(name="Ménages")
-        if not j.empty:
+        if j.empty:
+            attente("Pas encore de ménage recruté.")
+        else:
             j["Cumul"] = j.groupby("pole_nom")["Ménages"].cumsum()
             fig = px.line(j, x="jour", y="Cumul", color="pole_nom", markers=True,
                           color_discrete_sequence=[VERT, "#4C9BE8"])
@@ -412,11 +416,11 @@ with o_carte:
     zone = k2.selectbox("Zoomer sur", list(zones), index=list(zones).index(defaut),
                         format_func=lambda z: z.replace("   ", "↳ "))
     vue = pts[pts["commune"].isin(zones[zone])]
-    if vue.empty:
-        attente("Aucune position GPS pour cette zone.")
-    else:
-        carte = folium.Map(location=[vue["lat"].mean(), vue["lon"].mean()], zoom_start=9,
-                           tiles="OpenStreetMap", control_scale=True)
+    if True:
+        if vue.empty:
+            st.caption("Aucune position GPS pour cette zone : les ménages apparaîtront ici au fil des envois.")
+        carte = folium.Map(location=[14.5, -14.5] if vue.empty else [vue["lat"].mean(), vue["lon"].mean()],
+                           zoom_start=7 if vue.empty else 9, tiles="OpenStreetMap", control_scale=True)
         folium.TileLayer(
             tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
             attr="Esri", name="Satellite").add_to(carte)
@@ -434,8 +438,9 @@ with o_carte:
                         f"Enquêteur : {r['enqueteur']}", max_width=260)).add_to(g)
             g.add_to(carte)
         folium.LayerControl(collapsed=False).add_to(carte)
-        carte.fit_bounds([[vue["lat"].min(), vue["lon"].min()], [vue["lat"].max(), vue["lon"].max()]],
-                         padding=(20, 20), max_zoom=16)
+        if not vue.empty:
+            carte.fit_bounds([[vue["lat"].min(), vue["lon"].min()], [vue["lat"].max(), vue["lon"].max()]],
+                             padding=(20, 20), max_zoom=16)
         st_folium(carte, height=620, width="stretch", returned_objects=[], key=f"carte_{zone}")
         st.caption(f"{len(pts)} points · bleu élevé, orange moyen, vert faible, gris non recruté")
 
@@ -444,9 +449,7 @@ with o_quart:
     rubrique("Quartiers et villages profilés")
     st.caption("Produit attendu de la mission : liste des quartiers par commune, classés par "
                "standing et géolocalisés. La position est le centre des ménages visités.")
-    if df.empty:
-        attente("Pas encore de fiche.")
-    else:
+    if True:
         q = (df[df["quartier"] != ""].groupby(["commune_nom", "standing_nom", "quartier"])
              .agg(Visités=("quartier", "size"), Titulaires=("statut_menage", lambda s: (s == "titulaire").sum()),
                   Réserve=("statut_menage", lambda s: (s == "reserve").sum()),
@@ -454,6 +457,9 @@ with o_quart:
                   Enquêteurs=("enqueteur", lambda s: ", ".join(sorted(set(s) - {""}))))
              .reset_index().rename(columns={"commune_nom": "Commune", "standing_nom": "Standing",
                                             "quartier": "Quartier"}))
+        if q.empty:
+            q = pd.DataFrame(columns=["Commune", "Standing", "Quartier", "Visités", "Titulaires",
+                                      "Réserve", "Latitude", "Longitude", "Enquêteurs"])
         q["Latitude"], q["Longitude"] = q["Latitude"].round(5), q["Longitude"].round(5)
         nbq = q.groupby(["Commune", "Standing"]).size().unstack(fill_value=0)
         peu = [(c, s) for c in nbq.index for s in nbq.columns if 0 < nbq.loc[c, s] < 2]
@@ -492,6 +498,9 @@ with o_qual:
 # ---------------- Enqueteurs
 with o_enq:
     if df.empty:
+        st.dataframe(pd.DataFrame(columns=["Enquêteur", "Commune", "Fiches", "Recrutés", "Jours",
+                                           "Dernière", "Par jour"]), hide_index=True, width="stretch")
+        rubrique("Fiches reçues par jour")
         attente("Pas encore de fiche.")
     else:
         e = (df.groupby(["enqueteur", "commune_nom"])
@@ -513,24 +522,28 @@ with o_enq:
 
 # ---------------- Profil
 with o_prof:
-    if rec.empty:
-        attente("Pas encore de ménage recruté.")
-    else:
+    if True:
+        def moy(col):
+            return "–" if rec[col].dropna().empty else f"{rec[col].mean():.1f}"
         c = st.columns(3)
-        fiche(c[0], "Taille moyenne", f"{rec['nb_total'].mean():.1f}", "personnes par ménage")
-        fiche(c[1], "Aux repas", f"{rec['nb_repas'].mean():.1f}", "personnes en moyenne")
+        fiche(c[0], "Taille moyenne", moy("nb_total"), "personnes par ménage")
+        fiche(c[1], "Aux repas", moy("nb_repas"), "personnes en moyenne")
         fiche(c[2], "Population couverte", f"{int(rec['nb_total'].sum()):,}".replace(",", " "),
               "personnes dans les ménages recrutés")
         p1, p2 = st.columns(2)
         with p1:
             rubrique("Taille moyenne par standing")
-            t = rec.groupby(["commune_nom", "standing_nom"])["nb_total"].mean().round(1).unstack()
-            st.dataframe(t.reindex(columns=list(STANDINGS.values())), width="stretch")
+            t = (rec.groupby(["commune_nom", "standing_nom"])["nb_total"].mean().round(1)
+                 .unstack(fill_value=np.nan) if not rec.empty else pd.DataFrame())
+            t = t.reindex(index=[COMMUNES[c][0] for c in communes], columns=list(STANDINGS.values()))
+            st.dataframe(t, width="stretch")
         with p2:
             rubrique("Mode d'évacuation des déchets")
             ev = (rec["mode_evacuation"].str.split(" ").explode().replace("", np.nan).dropna()
                   .value_counts().reset_index())
             ev.columns = ["Mode", "Ménages"]
+            if ev.empty:
+                attente("Pas encore de ménage recruté.")
             fig = px.bar(ev, x="Ménages", y="Mode", orientation="h", color_discrete_sequence=[VERT])
             fig.update_yaxes(title=None, categoryorder="total ascending")
             st.plotly_chart(habiller(fig, 300), width="stretch")
@@ -539,9 +552,7 @@ with o_prof:
 with o_liste:
     st.caption("Liste nominative pour le rappel téléphonique du 4 janvier et la distribution des "
                "sacs codifiés. Données personnelles : ne pas diffuser hors de l'équipe.")
-    if rec.empty:
-        attente("Pas encore de ménage recruté.")
-    else:
+    if True:
         cols = {"code_menage": "Code", "statut_nom": "Statut", "pole_nom": "Pôle",
                 "commune_nom": "Commune", "quartier": "Quartier", "standing_nom": "Standing",
                 "nom_chef": "Chef de ménage", "nom_repondant": "Répondant", "tel1": "Téléphone",
