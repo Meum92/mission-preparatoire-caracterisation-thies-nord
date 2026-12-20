@@ -151,7 +151,8 @@ def secrets_kobo():
     except Exception:
         sec = {}
     return {"url": sec.get("url", URL_KOBO), "token": sec.get("token", ""),
-            "uid": sec.get("uid_recrutement", UID_RECRUTEMENT)}
+            "uid": sec.get("uid_recrutement", UID_RECRUTEMENT),
+            "uid_carac": sec.get("uid_caracterisation", "")}
 
 
 # =====================================================================
@@ -293,9 +294,6 @@ bandeau("Suivi du recrutement des ménages MODECOM",
 
 sans_donnees = brut is None or brut.empty
 if sans_donnees:
-    st.info("Aucune fiche reçue pour l'instant. Les tableaux se rempliront dès que le jeton "
-            "d'API Kobo sera saisi (barre latérale ou secrets de l'application) et que les "
-            "premières fiches seront envoyées.")
     brut = pd.DataFrame()
 
 df_tout = normaliser(brut)
@@ -319,9 +317,9 @@ anom = controler(df)
 # =====================================================================
 # ONGLETS
 # =====================================================================
-o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste = st.tabs(
+o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_carac = st.tabs(
     ["Avancement", "Carte", "Quartiers", "Qualité", "Enquêteurs", "Profil des ménages",
-     "Liste des ménages"])
+     "Liste des ménages", "Caractérisation (phase 2)"])
 
 # ---------------- Avancement
 with o_av:
@@ -570,3 +568,22 @@ with o_liste:
         st.download_button("Télécharger la liste (un onglet par commune)",
                            vers_excel({"Tous": liste, **par_commune}),
                            "menages_recrutes_MODECOM.xlsx")
+
+# ---------------- Caracterisation (phase 2)
+with o_carac:
+    rubrique("Caractérisation à la source : phase 2")
+    st.caption("Calendrier repris du plan d'action SEGU.")
+    st.dataframe(pd.DataFrame([
+        {"Date": "Lun. 4 janv. 2027",
+         "Étape": "Rappel téléphonique des ménages, distribution des sacs codifiés et des étiquettes, "
+                  "remplacement des absents par la réserve ; formation des enquêteurs-peseurs à la pesée"},
+        {"Date": "Mar. 5 janv. 2027", "Étape": "Collecte à blanc (J0) dans les 13 communes"},
+        {"Date": "6 au 12 janv. 2027", "Étape": "Suivi des ménages"},
+        {"Date": "8 févr. 2027", "Étape": "Rapports provisoires"},
+    ]), hide_index=True, width="stretch")
+    if sec.get("uid_carac"):
+        st.info(f"Formulaire de caractérisation déclaré : `{sec['uid_carac']}`. "
+                "Son suivi sera ajouté ici à partir des champs du formulaire.")
+    else:
+        attente("Formulaire de caractérisation pas encore disponible. Cet onglet sera branché "
+                "dès que le formulaire Kobo sera déployé.")
