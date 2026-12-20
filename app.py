@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Suivi recrutement MODECOM - Thiès et Nord",
+st.set_page_config(page_title="Suivi caractérisation - Thiès et Nord/Saint-Louis",
                    page_icon="♻️", layout="wide")
 
 # =====================================================================
@@ -72,6 +72,7 @@ st.markdown(f"""
   .bandeau {{ border-bottom: 1px solid {BORDURE}; padding-bottom: 14px; margin-bottom: 18px; }}
   .bandeau h1 {{ font-size: 27px; font-weight: 700; color: {TEXTE}; margin: 0 0 4px 0; }}
   .bandeau p {{ font-size: 14px; color: {TEXTE_DOUX}; margin: 0; }}
+  .bandeau p.s1 {{ font-size: 15px; color: {TEXTE}; font-weight: 600; margin: 2px 0 3px 0; }}
   .rubrique {{ font-size: 15px; font-weight: 700; color: {TEXTE}; margin: 22px 0 8px 0; }}
   .fiche {{ background: {SURFACE}; border: 1px solid {BORDURE};
             border-left: 4px solid var(--ton); border-radius: 8px; padding: 13px 16px; }}
@@ -85,8 +86,9 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 
-def bandeau(titre, sous_titre=""):
-    st.markdown(f"<div class='bandeau'><h1>{titre}</h1><p>{sous_titre}</p></div>",
+def bandeau(titre, sous_titre="", sous_titre_2=""):
+    s2 = f"<p>{sous_titre_2}</p>" if sous_titre_2 else ""
+    st.markdown(f"<div class='bandeau'><h1>{titre}</h1><p class='s1'>{sous_titre}</p>{s2}</div>",
                 unsafe_allow_html=True)
 
 
@@ -288,9 +290,10 @@ elif source == "Fichier exporté":
     if f:
         brut, maj = lire_fichier(f), pd.Timestamp.now()
 
-bandeau("Suivi du recrutement des ménages MODECOM",
-        "Pôles Thiès et Nord / Saint-Louis · 13 communes · cible 1 300 titulaires "
-        "(20 / 40 / 40 par commune) et 130 ménages de réserve")
+bandeau("Suivi de la campagne de caractérisation des déchets : Pôles Thiès et Nord/Saint-Louis",
+        "Phase 1 : recrutement des ménages (21 au 27 décembre 2026) · "
+        "Phase 2 : caractérisation à la source (5 au 12 janvier 2027)",
+        "13 communes · cible 1 300 titulaires (20 / 40 / 40 par commune) et 130 ménages de réserve")
 
 sans_donnees = brut is None or brut.empty
 if sans_donnees:
