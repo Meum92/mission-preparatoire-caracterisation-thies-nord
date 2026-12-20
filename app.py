@@ -25,26 +25,27 @@ URL_KOBO = "https://kf.kobotoolbox.org"
 POLES = {"thies": "Pôle Thiès", "nord": "Pôle Nord / Saint-Louis"}
 DEPARTEMENTS = {"thies": "Thiès", "mbour": "Mbour",
                 "saint_louis": "Saint-Louis", "dagana": "Dagana"}
-# code: (nom, departement, pole, lat, lon) ; coordonnees indicatives
+# code: (nom, departement, pole), d'apres les listes de choix du formulaire Kobo
 COMMUNES = {
-    "TN": ("Thiès Nord", "thies", "thies", 14.812, -16.928),
-    "TE": ("Thiès Est", "thies", "thies", 14.790, -16.905),
-    "TO": ("Thiès Ouest", "thies", "thies", 14.786, -16.950),
-    "THN": ("Thiénaba", "thies", "thies", 14.778, -16.790),
-    "FAN": ("Fandène", "thies", "thies", 14.805, -16.875),
-    "MBR": ("Mbour", "mbour", "thies", 14.420, -16.965),
-    "MAL": ("Malicounda", "mbour", "thies", 14.478, -16.918),
-    "SAN": ("Sandiara", "mbour", "thies", 14.433, -16.800),
-    "SAL": ("Saly", "mbour", "thies", 14.448, -17.012),
-    "JOA": ("Joal-Fadiouth", "mbour", "thies", 14.170, -16.835),
-    "STL": ("Saint-Louis", "saint_louis", "nord", 16.025, -16.495),
-    "MPL": ("Mpal", "saint_louis", "nord", 15.920, -16.270),
-    "RBT": ("Ross-Béthio", "dagana", "nord", 16.270, -16.140),
+    "TN": ("Thiès Nord", "thies", "thies"),
+    "TE": ("Thiès Est", "thies", "thies"),
+    "TO": ("Thiès Ouest", "thies", "thies"),
+    "THN": ("Thiénaba", "thies", "thies"),
+    "FAN": ("Fandène", "thies", "thies"),
+    "MBR": ("Mbour", "mbour", "thies"),
+    "MAL": ("Malicounda", "mbour", "thies"),
+    "SAN": ("Sandiara", "mbour", "thies"),
+    "SAL": ("Saly", "mbour", "thies"),
+    "JOA": ("Joal-Fadiouth", "mbour", "thies"),
+    "STL": ("Saint-Louis", "saint_louis", "nord"),
+    "MPL": ("Mpal", "saint_louis", "nord"),
+    "RBT": ("Ross-Béthio", "dagana", "nord"),
 }
 STANDINGS = {"E": "Élevé", "M": "Moyen", "F": "Faible"}
-CIBLE_TITULAIRES = {"E": 20, "M": 40, "F": 40}   # par commune
-CIBLE_RESERVE = 10                               # par commune
-CIBLE_COMMUNE = sum(CIBLE_TITULAIRES.values())
+# Plan d'action SEGU : 100 titulaires par commune (20 / 40 / 40 selon le standing,
+# repartition par standing non precisee) et 10 menages de reserve par commune.
+CIBLE_COMMUNE = 100
+CIBLE_RESERVE = 10
 
 LIBELLES = {
     "motif_refus": {"pas_temps": "Pas le temps / trop contraignant",
@@ -111,10 +112,6 @@ def habiller(fig, hauteur=360):
     fig.update_xaxes(gridcolor=BORDURE, zerolinecolor=BORDURE)
     fig.update_yaxes(gridcolor=BORDURE, zerolinecolor=BORDURE)
     return fig
-
-
-def ton_taux(t):
-    return "normal" if t >= 0.9 else ("veille" if t >= 0.5 else "alerte")
 
 
 # =====================================================================
@@ -214,56 +211,29 @@ def normaliser(brut):
 # CONTROLES QUALITE
 # =====================================================================
 def controler(df):
+    """Fiches a reprendre : doublons de code, informations du formulaire manquantes."""
     a = []
 
-    def ajoute(masque, gravite, controle, detail):
+    def ajoute(masque, controle, detail):
         for _, r in df[masque].iterrows():
-            a.append({"Gravité": gravite, "Contrôle": controle, "Commune": r["commune_nom"],
+            a.append({"Contrôle": controle, "Commune": r["commune_nom"],
                       "Quartier": r["quartier"], "Enquêteur": r["enqueteur"],
                       "Code ménage": r["code_menage"], "Détail": detail(r),
                       "_id": r.get("_id", "")})
 
     rec = df["recrute"]
     codes = df.loc[rec & (df["code_menage"] != ""), "code_menage"]
-    dup = df["code_menage"].isin(codes[codes.duplicated()]) & rec
-    ajoute(dup, "Grave", "Code ménage en double",
-           lambda r: "Même code attribué à deux ménages : renuméroter l'un des deux")
-
-    tels = df.loc[rec & (df["tel1"] != ""), "tel1"]
-    ajoute(rec & df["tel1"].isin(tels[tels.duplicated()]), "Grave", "Téléphone en double",
-           lambda r: f"Le {r['tel1']} figure sur plusieurs ménages recrutés")
-
-    chiffres = df["tel1"].str.replace(r"\D", "", regex=True).str[-9:]
-    ajoute(rec & ~chiffres.str.match(r"^[37]\d{8}$"), "Grave", "Téléphone invalide",
-           lambda r: f"« {r['tel1']} » : 9 chiffres commençant par 7 ou 3 attendus")
-
-    ajoute(rec & df["lat"].isna(), "Moyenne", "GPS manquant",
-           lambda r: "Pas de position : le ménage sera difficile à retrouver")
-    ajoute(rec & (df["precision_gps"] > 25), "Faible", "GPS imprécis",
-           lambda r: f"Précision {r['precision_gps']:.0f} m")
-
-    def hors_quota(r):
-        cible = CIBLE_TITULAIRES.get(r["standing"])
-        return cible is not None and r["statut_menage"] == "titulaire" and r["num_ordre"] > cible
-    m = rec & df.apply(hors_quota, axis=1)
-    ajoute(m, "Moyenne", "Numéro d'ordre au-delà du quota",
-           lambda r: f"N° {int(r['num_ordre'])} pour un quota de {CIBLE_TITULAIRES[r['standing']]} "
-                     "titulaires : à passer en réserve ?")
-
+    ajoute(df["code_menage"].isin(codes[codes.duplicated()]) & rec, "Code ménage en double",
+           lambda r: "Même code attribué à plusieurs ménages")
     ajoute((df["eligible"] == "oui") & (df["consentement"] == "oui") & (df["statut_menage"] == ""),
-           "Moyenne", "Ménage éligible sans statut",
-           lambda r: "Titulaire ou réserve non renseigné, pas de code")
-    ajoute(rec & (df["nb_total"] > 40), "Faible", "Taille de ménage élevée",
-           lambda r: f"{int(r['nb_total'])} personnes : vérifier qu'il s'agit d'un seul ménage")
-    ajoute(rec & (df["nb_repas"] < df["nb_total"] * 0.5), "Faible", "Repas incohérents",
-           lambda r: f"{int(r['nb_repas'])} aux repas pour {int(r['nb_total'])} membres")
-    ajoute(rec & (df["quartier"] == ""), "Moyenne", "Quartier vide",
-           lambda r: "Quartier ou village non saisi")
+           "Ménage éligible sans statut", lambda r: "Titulaire ou réserve non renseigné, pas de code")
+    ajoute(rec & df["lat"].isna(), "GPS manquant", lambda r: "Position de la maison non enregistrée")
+    ajoute(rec & (df["quartier"] == ""), "Quartier vide", lambda r: "Quartier ou village non saisi")
+    ajoute(rec & (df["tel1"] == ""), "Téléphone manquant", lambda r: "Téléphone principal non saisi")
 
     t = pd.DataFrame(a)
     if not t.empty:
-        ordre = {"Grave": 0, "Moyenne": 1, "Faible": 2}
-        t = t.sort_values(["Gravité", "Commune"], key=lambda s: s.map(ordre) if s.name == "Gravité" else s)
+        t = t.sort_values(["Contrôle", "Commune"])
     return t
 
 
@@ -363,17 +333,14 @@ with o_av:
     n_ref = int((df["consentement"] == "non").sum())
     n_inel = int(((df["consentement"] == "oui") & (df["eligible"] == "non")).sum())
     c = st.columns(5)
-    fiche(c[0], "Titulaires", f"{n_tit}", f"sur {cible_tit} · {n_tit / max(cible_tit, 1):.0%}",
-          ton_taux(n_tit / max(cible_tit, 1)))
-    fiche(c[1], "Réserve", f"{n_res}", f"sur {cible_res} · {n_res / max(cible_res, 1):.0%}",
-          ton_taux(n_res / max(cible_res, 1)))
+    fiche(c[0], "Titulaires", f"{n_tit}", f"sur {cible_tit} · {n_tit / max(cible_tit, 1):.0%}", "normal")
+    fiche(c[1], "Réserve", f"{n_res}", f"sur {cible_res} · {n_res / max(cible_res, 1):.0%}", "normal")
     fiche(c[2], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
     fiche(c[3], "Refus et non-éligibles", f"{n_ref + n_inel}",
-          f"{n_ref} refus · {n_inel} non éligibles",
-          "veille" if (n_ref + n_inel) / max(n_vis, 1) > 0.2 else "neutre")
-    graves = 0 if anom.empty else int((anom["Gravité"] == "Grave").sum())
-    fiche(c[4], "Anomalies graves", f"{graves}", "voir l'onglet Qualité",
-          "alerte" if graves else "normal")
+          f"{n_ref} refus · {n_inel} non éligibles")
+    nb_anom = 0 if anom.empty else len(anom)
+    fiche(c[4], "Fiches à reprendre", f"{nb_anom}", "voir l'onglet Qualité",
+          "alerte" if nb_anom else "normal")
 
     rubrique("Titulaires recrutés par commune et par standing")
     tab = (rec[rec["statut_menage"] == "titulaire"]
@@ -384,8 +351,8 @@ with o_av:
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
         for s, nom in STANDINGS.items():
-            ligne[f"{nom} ({CIBLE_TITULAIRES[s]})"] = int(tab.loc[code, s])
-        ligne["Titulaires"] = int(tab.loc[code].sum())
+            ligne[nom] = int(tab.loc[code, s])
+        ligne["Titulaires (100)"] = int(tab.loc[code].sum())
         ligne["Réserve (10)"] = int(res[code])
         ligne["Avancement"] = min(tab.loc[code].sum() / CIBLE_COMMUNE, 1.0)
         lignes.append(ligne)
@@ -396,16 +363,16 @@ with o_av:
 
     g1, g2 = st.columns([3, 2])
     with g1:
-        rubrique("Écart à la cible par standing")
+        rubrique("Titulaires par standing")
         long = []
         for code in communes:
             for s, nom in STANDINGS.items():
                 long.append({"Commune": COMMUNES[code][0], "Standing": nom,
-                             "Taux": tab.loc[code, s] / CIBLE_TITULAIRES[s]})
-        fig = px.bar(pd.DataFrame(long), x="Commune", y="Taux", color="Standing", barmode="group",
+                             "Titulaires": int(tab.loc[code, s])})
+        fig = px.bar(pd.DataFrame(long), x="Commune", y="Titulaires", color="Standing",
                      color_discrete_map=COUL_STANDING)
-        fig.add_hline(y=1, line_dash="dot", line_color=TEXTE_DOUX)
-        fig.update_yaxes(tickformat=".0%", title=None)
+        fig.add_hline(y=CIBLE_COMMUNE, line_dash="dot", line_color=TEXTE_DOUX)
+        fig.update_yaxes(title=None)
         fig.update_xaxes(title=None)
         st.plotly_chart(habiller(fig), width="stretch")
     with g2:
@@ -445,10 +412,10 @@ with o_carte:
     zone = k2.selectbox("Zoomer sur", list(zones), index=list(zones).index(defaut),
                         format_func=lambda z: z.replace("   ", "↳ "))
     vue = pts[pts["commune"].isin(zones[zone])]
-    if pts.empty:
-        attente("Aucune position GPS dans la sélection.")
+    if vue.empty:
+        attente("Aucune position GPS pour cette zone.")
     else:
-        carte = folium.Map(location=[pts["lat"].mean(), pts["lon"].mean()], zoom_start=9,
+        carte = folium.Map(location=[vue["lat"].mean(), vue["lon"].mean()], zoom_start=9,
                            tiles="OpenStreetMap", control_scale=True)
         folium.TileLayer(
             tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
@@ -467,13 +434,8 @@ with o_carte:
                         f"Enquêteur : {r['enqueteur']}", max_width=260)).add_to(g)
             g.add_to(carte)
         folium.LayerControl(collapsed=False).add_to(carte)
-        if not vue.empty:
-            carte.fit_bounds([[vue["lat"].min(), vue["lon"].min()], [vue["lat"].max(), vue["lon"].max()]],
-                             padding=(20, 20), max_zoom=16)
-        else:
-            cs = zones[zone]
-            carte.fit_bounds([[min(COMMUNES[c][3] for c in cs) - .02, min(COMMUNES[c][4] for c in cs) - .02],
-                              [max(COMMUNES[c][3] for c in cs) + .02, max(COMMUNES[c][4] for c in cs) + .02]])
+        carte.fit_bounds([[vue["lat"].min(), vue["lon"].min()], [vue["lat"].max(), vue["lon"].max()]],
+                         padding=(20, 20), max_zoom=16)
         st_folium(carte, height=620, width="stretch", returned_objects=[], key=f"carte_{zone}")
         st.caption(f"{len(pts)} points · bleu élevé, orange moyen, vert faible, gris non recruté")
 
@@ -505,14 +467,10 @@ with o_quart:
 # ---------------- Qualite
 with o_qual:
     if anom.empty:
-        st.success("Aucune anomalie détectée sur la sélection.")
+        st.success("Aucune fiche à reprendre sur la sélection.")
     else:
-        c = st.columns(3)
-        for col, (g, ton) in zip(c, [("Grave", "alerte"), ("Moyenne", "veille"), ("Faible", "neutre")]):
-            fiche(col, f"Gravité {g.lower()}", int((anom["Gravité"] == g).sum()), "", ton)
-        rubrique("Anomalies par contrôle")
-        st.dataframe(anom.groupby(["Gravité", "Contrôle"]).size().reset_index(name="Fiches"),
-                     hide_index=True)
+        rubrique("Fiches à reprendre par contrôle")
+        st.dataframe(anom.groupby("Contrôle").size().reset_index(name="Fiches"), hide_index=True)
         rubrique("Détail")
         filtre = st.multiselect("Contrôles", sorted(anom["Contrôle"].unique()))
         vue = anom[anom["Contrôle"].isin(filtre)] if filtre else anom
