@@ -321,12 +321,15 @@ def vers_excel(feuilles):
 from pathlib import Path  # noqa: E402
 
 RACINE = Path(__file__).parent
-logos = sorted(p for d in (RACINE / "assets", RACINE) if d.exists() for p in d.iterdir()
-               if "logo_sonaged" in p.name.lower() and p.suffix.lower() in (".png", ".jpg", ".jpeg"))
-if logos:
-    _g, _m, _d = st.sidebar.columns([1, 2, 1])
-    _m.image(str(logos[0]), width="stretch")
-st.sidebar.caption("Mission préparatoire SEGU, 21 au 27 décembre 2026")
+_images = [p for d in (RACINE / "assets", RACINE) if d.exists() for p in sorted(d.iterdir())
+           if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+logo_sonaged = next((p for p in _images if "logo_sonaged" in p.name.lower()), None)
+logo_segu = next((p for p in _images if "segu" in p.name.lower() or p.name == "1797891604421_image.png"), None)
+_logos = [p for p in (logo_sonaged, logo_segu) if p]
+if _logos:
+    _cols = st.sidebar.columns(len(_logos))
+    for _c, _p in zip(_cols, _logos):
+        _c.image(str(_p), width="stretch")
 
 sec = secrets_kobo()
 st.sidebar.header("Source")
