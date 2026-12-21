@@ -80,7 +80,7 @@ st.markdown(f"""
   .rubrique {{ font-size: 15px; font-weight: 700; color: {TEXTE}; margin: 22px 0 8px 0; }}
   .fiche {{ background: {SURFACE}; border: 1px solid {BORDURE};
             border-left: 4px solid var(--ton); border-radius: 8px; padding: 13px 16px;
-            min-height: 138px; height: 100%; box-sizing: border-box; }}
+            min-height: 150px; height: 100%; box-sizing: border-box; }}
   .fiche .t {{ font-size: 11px; font-weight: 600; letter-spacing: .07em;
                text-transform: uppercase; color: {TEXTE_DOUX}; }}
   .fiche .v {{ font-size: 29px; font-weight: 700; color: {TEXTE}; line-height: 1.15; margin: 3px 0; }}
