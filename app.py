@@ -20,6 +20,7 @@ st.set_page_config(page_title="Suivi caractérisation - Thiès et Nord/Saint-Lou
 # REFERENTIEL
 # =====================================================================
 UID_RECRUTEMENT = "aH7Dg22auZKDZrAt3E2s3A"
+UID_DEPOTS = "a6DMnkeCF9nBiwjY4r2p2A"   # Depots sauvages, marches, hotels et restaurants
 URL_KOBO = "https://kf.kobotoolbox.org"
 
 POLES = {"thies": "Pôle Thiès", "nord": "Pôle Nord / Saint-Louis"}
@@ -154,6 +155,7 @@ def secrets_kobo():
         sec = {}
     return {"url": sec.get("url", URL_KOBO), "token": sec.get("token", ""),
             "uid": sec.get("uid_recrutement", UID_RECRUTEMENT),
+            "uid_depots": sec.get("uid_depots", UID_DEPOTS),
             "uid_carac": sec.get("uid_caracterisation", "")}
 
 
@@ -241,6 +243,63 @@ def controler(df):
 
 
 # =====================================================================
+# DEPOTS, MARCHES, HOTELS ET RESTAURANTS (formulaire d'identification)
+# =====================================================================
+TYPES_RELEVE = {"depot": "Dépôt sauvage", "marche": "Marché",
+                "hotel": "Hôtel / auberge / campement", "hotel_restaurant": "Hôtel avec restaurant",
+                "restaurant": "Restaurant / gargote / fast-food", "autre": "Autre établissement"}
+COUL_TYPE = {"Dépôt sauvage": "#E5484D", "Marché": "#F4A93B",
+             "Hôtel / auberge / campement": "#4C9BE8", "Hôtel avec restaurant": "#8E6CE8",
+             "Restaurant / gargote / fast-food": "#35C46F", "Autre établissement": "#9BA6A0"}
+LIBELLES_DEP = {
+    "type_site": {"terrain_vague": "Terrain vague", "bord_route": "Bord de route",
+                  "pres_marche": "Près d'un marché", "canal": "Canal", "berge": "Berge",
+                  "plage": "Plage", "carriere": "Carrière", "champ": "Champ",
+                  "cimetiere": "Cimetière", "autre": "Autre"},
+    "anciennete": {"moins_1m": "Moins d'un mois", "1_6m": "1 à 6 mois", "6_12m": "6 à 12 mois",
+                   "plus_1a": "Plus d'un an", "nsp": "Ne sait pas"},
+    "acces_camion": {"facile": "Facile", "partiel": "Partiel", "impossible": "Impossible"},
+    "oui_non": {"oui": "Oui", "non": "Non", "a_decider": "À décider", "a_confirmer": "À confirmer",
+                "nsp": "Ne sait pas"},
+    "heure_passage": {"matin": "Matin", "midi": "Midi", "soir": "Soir"},
+}
+COLS_DEP = ["enqueteur", "date_visite", "pole", "departement", "commune", "quartier", "gps", "repere",
+            "type_releve", "type_releve_autre", "nom_etab", "num_ordre", "code_releve",
+            "type_site", "longueur", "largeur", "hauteur", "surface_m2", "volume_m3", "classe_taille",
+            "anciennete", "apports_recents", "flux_dominant", "brulage", "dangereux", "acces_camion",
+            "retenu_depot", "consentement", "nom_repondant", "fonction", "tel", "accord_suivi",
+            "heure_passage", "retenu", "mode_evacuation", "volume_jour_l", "_submission_time"]
+
+
+def normaliser_depots(brut_d):
+    d = (brut_d.copy() if brut_d is not None else pd.DataFrame())
+    d.columns = [str(c).split("/")[-1] for c in d.columns]
+    d = d.loc[:, ~d.columns.duplicated()]
+    for c in COLS_DEP:
+        if c not in d.columns:
+            d[c] = ""
+    for c in ["surface_m2", "volume_m3", "volume_jour_l", "longueur", "largeur", "hauteur", "num_ordre"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    for c in d.columns:
+        if d[c].dtype == object:
+            d[c] = d[c].fillna("").astype(str).str.strip()
+    d["type_nom"] = d["type_releve"].map(TYPES_RELEVE).fillna(d["type_releve"])
+    d["commune_nom"] = d["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
+    d["pole_nom"] = d["pole"].map(POLES).fillna("")
+    coords = d["gps"].str.split(" ", expand=True)
+    if coords.shape[1] >= 2:
+        d["lat"] = pd.to_numeric(coords[0], errors="coerce")
+        d["lon"] = pd.to_numeric(coords[1], errors="coerce")
+    else:
+        d["lat"] = d["lon"] = np.nan
+    if brut_d is not None and "_geolocation" in brut_d.columns:
+        geo = brut_d["_geolocation"].apply(lambda v: v if isinstance(v, list) and len(v) == 2 else [None, None])
+        d["lat"] = d["lat"].fillna(pd.to_numeric(geo.str[0], errors="coerce"))
+        d["lon"] = d["lon"].fillna(pd.to_numeric(geo.str[1], errors="coerce"))
+    return d
+
+
+# =====================================================================
 # EXPORT
 # =====================================================================
 def vers_excel(feuilles):
@@ -265,7 +324,8 @@ RACINE = Path(__file__).parent
 logos = sorted(p for d in (RACINE / "assets", RACINE) if d.exists() for p in d.iterdir()
                if "logo_sonaged" in p.name.lower() and p.suffix.lower() in (".png", ".jpg", ".jpeg"))
 if logos:
-    st.sidebar.image(str(logos[0]), width="stretch")
+    _g, _m, _d = st.sidebar.columns([1, 2, 1])
+    _m.image(str(logos[0]), width="stretch")
 st.sidebar.caption("Mission préparatoire SEGU, 21 au 27 décembre 2026")
 
 sec = secrets_kobo()
@@ -273,22 +333,33 @@ st.sidebar.header("Source")
 source = st.sidebar.radio("Données", ["KoboToolbox", "Fichier exporté"],
                           index=0, label_visibility="collapsed")
 brut, maj = None, None
+brut_dep = None
 
 if source == "KoboToolbox":
     token = sec["token"] or st.sidebar.text_input("Jeton d'API Kobo", type="password",
                                                    help="Kobo : Compte, Sécurité, Jeton d'API")
-    uid = st.sidebar.text_input("Identifiant du formulaire", sec["uid"])
+    uid = st.sidebar.text_input("Formulaire recrutement des ménages", sec["uid"])
+    uid_dep = st.sidebar.text_input("Formulaire dépôts, marchés, hôtels et restaurants",
+                                    sec["uid_depots"])
     if st.sidebar.button("Actualiser", width="stretch"):
         charger_kobo.clear()
     if token:
         try:
             brut, maj = charger_kobo(sec["url"], token, uid)
         except Exception as e:
-            st.sidebar.error(f"Lecture Kobo impossible : {e}")
+            st.sidebar.error(f"Lecture du formulaire de recrutement impossible : {e}")
+        try:
+            brut_dep, _ = charger_kobo(sec["url"], token, uid_dep)
+        except Exception as e:
+            st.sidebar.error(f"Lecture du formulaire dépôts et établissements impossible : {e}")
 elif source == "Fichier exporté":
-    f = st.sidebar.file_uploader("Export Kobo (XLSX ou CSV, noms XML)", type=["xlsx", "csv"])
+    f = st.sidebar.file_uploader("Export recrutement des ménages (XLSX ou CSV, noms XML)",
+                                 type=["xlsx", "csv"])
     if f:
         brut, maj = lire_fichier(f), pd.Timestamp.now()
+    f2 = st.sidebar.file_uploader("Export dépôts, marchés, hôtels et restaurants", type=["xlsx", "csv"])
+    if f2:
+        brut_dep = lire_fichier(f2)
 
 bandeau("Suivi de la campagne de caractérisation des déchets : Pôles Thiès et Nord/Saint-Louis",
         "Phase 1 : recrutement des ménages (21 au 27 décembre 2026) · "
@@ -316,13 +387,17 @@ if maj is not None:
 
 rec = df[df["recrute"]]
 anom = controler(df)
+dep_tout = normaliser_depots(brut_dep)
+dep = dep_tout[dep_tout["commune"].isin(communes) | ~dep_tout["commune"].isin(COMMUNES)]
+if enq:
+    dep = dep[dep["enqueteur"].isin(enq)]
 
 # =====================================================================
 # ONGLETS
 # =====================================================================
-o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_carac = st.tabs(
+o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_dep, o_carac = st.tabs(
     ["Avancement", "Carte", "Quartiers", "Qualité", "Enquêteurs", "Profil des ménages",
-     "Liste des ménages", "Caractérisation (phase 2)"])
+     "Liste des ménages", "Dépôts, marchés, hôtels, restos", "Caractérisation (phase 2)"])
 
 # ---------------- Avancement
 with o_av:
@@ -571,6 +646,99 @@ with o_liste:
         st.download_button("Télécharger la liste (un onglet par commune)",
                            vers_excel({"Tous": liste, **par_commune}),
                            "menages_recrutes_MODECOM.xlsx")
+
+# ---------------- Depots, marches, hotels et restaurants
+with o_dep:
+    import folium as _folium
+    from streamlit_folium import st_folium as _st_folium
+
+    st.caption("Formulaire Kobo « Dépôts sauvages, marchés, hôtels et restaurants (Pôles Thiès et Nord) ».")
+    est_depot = dep["type_releve"] == "depot"
+    etab = dep[~est_depot & (dep["type_releve"] != "")]
+    c = st.columns(5)
+    fiche(c[0], "Relevés", f"{len(dep)}", "toutes fiches confondues")
+    fiche(c[1], "Dépôts sauvages", f"{int(est_depot.sum())}",
+          f"{int((dep.loc[est_depot, 'retenu_depot'] == 'oui').sum())} proposés pour la caractérisation")
+    fiche(c[2], "Marchés", f"{int((dep['type_releve'] == 'marche').sum())}")
+    fiche(c[3], "Hôtels", f"{int(dep['type_releve'].isin(['hotel', 'hotel_restaurant']).sum())}")
+    fiche(c[4], "Restaurants", f"{int((dep['type_releve'] == 'restaurant').sum())}",
+          f"{int((etab['accord_suivi'] == 'oui').sum())} établissements d'accord pour le suivi")
+
+    rubrique("Relevés par commune et par type")
+    t = (dep.groupby(["commune", "type_nom"]).size().unstack(fill_value=0) if not dep.empty
+         else pd.DataFrame())
+    t = t.reindex(index=communes, columns=list(TYPES_RELEVE.values()), fill_value=0).fillna(0).astype(int)
+    t.insert(0, "Commune", [COMMUNES[x][0] for x in t.index])
+    t["Total"] = t[list(TYPES_RELEVE.values())].sum(axis=1)
+    st.dataframe(t, hide_index=True, width="stretch")
+
+    rubrique("Carte des relevés")
+    pd_pts = dep.dropna(subset=["lat", "lon"])
+    if pd_pts.empty:
+        st.caption("Aucune position GPS pour l'instant : les relevés apparaîtront ici au fil des envois.")
+    m = _folium.Map(location=[14.5, -14.5] if pd_pts.empty else [pd_pts["lat"].mean(), pd_pts["lon"].mean()],
+                    zoom_start=7 if pd_pts.empty else 9, tiles="OpenStreetMap", control_scale=True)
+    _folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri", name="Satellite").add_to(m)
+    for nom_t, coul in COUL_TYPE.items():
+        g = _folium.FeatureGroup(name=nom_t)
+        for _, r in pd_pts[pd_pts["type_nom"] == nom_t].iterrows():
+            detail = (f"Volume estimé : {r['volume_m3']:.1f} m³ ({r['classe_taille']})"
+                      if r["type_releve"] == "depot" and pd.notna(r["volume_m3"]) else r["nom_etab"])
+            _folium.CircleMarker(
+                [r["lat"], r["lon"]], radius=6, color="#10151A", weight=1, fill=True,
+                fill_color=coul, fill_opacity=.9,
+                tooltip=f"{r['code_releve']} · {nom_t}",
+                popup=_folium.Popup(f"<b>{r['code_releve']}</b><br>{nom_t}<br>{r['commune_nom']} · "
+                                    f"{r['quartier']}<br>{detail}", max_width=260)).add_to(g)
+        g.add_to(m)
+    _folium.LayerControl(collapsed=False).add_to(m)
+    if not pd_pts.empty:
+        m.fit_bounds([[pd_pts["lat"].min(), pd_pts["lon"].min()], [pd_pts["lat"].max(), pd_pts["lon"].max()]],
+                     padding=(20, 20), max_zoom=16)
+    _st_folium(m, height=520, width="stretch", returned_objects=[], key="carte_depots")
+
+    rubrique("Dépôts sauvages")
+    cols_d = {"code_releve": "Code", "commune_nom": "Commune", "quartier": "Quartier",
+              "type_site": "Emplacement", "surface_m2": "Surface (m²)", "volume_m3": "Volume (m³)",
+              "classe_taille": "Taille", "anciennete": "Ancienneté", "apports_recents": "Apports < 48 h",
+              "flux_dominant": "Déchets dominants", "brulage": "Brûlage", "dangereux": "Déchets dangereux",
+              "acces_camion": "Accès camion", "retenu_depot": "Proposé caractérisation",
+              "enqueteur": "Enquêteur"}
+    td = dep.loc[est_depot, list(cols_d)].rename(columns=cols_d)
+    td["Emplacement"] = td["Emplacement"].map(LIBELLES_DEP["type_site"]).fillna(td["Emplacement"])
+    td["Ancienneté"] = td["Ancienneté"].map(LIBELLES_DEP["anciennete"]).fillna(td["Ancienneté"])
+    td["Accès camion"] = td["Accès camion"].map(LIBELLES_DEP["acces_camion"]).fillna(td["Accès camion"])
+    for col in ["Apports < 48 h", "Brûlage", "Déchets dangereux", "Proposé caractérisation"]:
+        td[col] = td[col].map(LIBELLES_DEP["oui_non"]).fillna(td[col])
+    st.dataframe(td, hide_index=True, width="stretch")
+
+    rubrique("Marchés, hôtels et restaurants")
+    cols_e = {"code_releve": "Code", "type_nom": "Type", "nom_etab": "Nom", "commune_nom": "Commune",
+              "quartier": "Quartier", "nom_repondant": "Personne rencontrée", "tel": "Téléphone",
+              "accord_suivi": "Accord pour le suivi", "heure_passage": "Passage",
+              "retenu": "Proposé caractérisation", "volume_jour_l": "Volume par jour (L)",
+              "enqueteur": "Enquêteur"}
+    te = etab[list(cols_e)].rename(columns=cols_e)
+    for col in ["Accord pour le suivi", "Proposé caractérisation"]:
+        te[col] = te[col].map(LIBELLES_DEP["oui_non"]).fillna(te[col])
+    te["Passage"] = te["Passage"].map(LIBELLES_DEP["heure_passage"]).fillna(te["Passage"])
+    st.dataframe(te, hide_index=True, width="stretch")
+
+    codes_d = dep.loc[dep["code_releve"] != "", "code_releve"]
+    doublons = dep[dep["code_releve"].isin(codes_d[codes_d.duplicated()])]
+    sans_gps = dep[dep["lat"].isna() & (dep["type_releve"] != "")]
+    if not doublons.empty or not sans_gps.empty:
+        rubrique("Fiches à reprendre")
+        a = pd.concat([doublons.assign(Contrôle="Code en double"), sans_gps.assign(Contrôle="GPS manquant")])
+        st.dataframe(a[["Contrôle", "code_releve", "type_nom", "commune_nom", "quartier", "enqueteur"]]
+                     .rename(columns={"code_releve": "Code", "type_nom": "Type", "commune_nom": "Commune",
+                                      "quartier": "Quartier", "enqueteur": "Enquêteur"}),
+                     hide_index=True, width="stretch")
+    st.download_button("Télécharger les relevés (Excel)",
+                       vers_excel({"Dépôts sauvages": td, "Établissements": te}),
+                       "depots_marches_hotels_restaurants.xlsx")
 
 # ---------------- Caracterisation (phase 2)
 with o_carac:
