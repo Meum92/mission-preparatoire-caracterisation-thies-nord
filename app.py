@@ -70,7 +70,9 @@ st.markdown(f"""
 <style>
   .block-container {{ padding-top: 1.6rem; }}
   section[data-testid="stSidebar"] {{ background: {SURFACE}; }}
-  section[data-testid="stSidebar"] img {{ background: #FFFFFF; border-radius: 8px; padding: 6px; }}
+  section[data-testid="stSidebar"] img {{ background: #FFFFFF; border-radius: 8px; padding: 6px;
+                                          height: 96px !important; width: 100% !important;
+                                          object-fit: contain; }}
   .bandeau {{ border-bottom: 1px solid {BORDURE}; padding-bottom: 14px; margin-bottom: 18px; }}
   .bandeau h1 {{ font-size: 27px; font-weight: 700; color: {TEXTE}; margin: 0 0 4px 0; }}
   .bandeau p {{ font-size: 14px; color: {TEXTE_DOUX}; margin: 0; }}
@@ -328,7 +330,7 @@ logo_sonaged = next((p for p in _images if "logo_sonaged" in p.name.lower()), No
 logo_segu = next((p for p in _images if "segu" in p.name.lower() or p.name == "1797891604421_image.png"), None)
 _logos = [p for p in (logo_sonaged, logo_segu) if p]
 if _logos:
-    _cols = st.sidebar.columns(len(_logos))
+    _cols = st.sidebar.columns(len(_logos), vertical_alignment="center")
     for _c, _p in zip(_cols, _logos):
         _c.image(str(_p), width="stretch")
 
