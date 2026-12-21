@@ -70,6 +70,7 @@ st.markdown(f"""
 <style>
   .block-container {{ padding-top: 1.6rem; }}
   section[data-testid="stSidebar"] {{ background: {SURFACE}; }}
+  section[data-testid="stSidebar"] img {{ background: #FFFFFF; border-radius: 8px; padding: 6px; }}
   .bandeau {{ border-bottom: 1px solid {BORDURE}; padding-bottom: 14px; margin-bottom: 18px; }}
   .bandeau h1 {{ font-size: 27px; font-weight: 700; color: {TEXTE}; margin: 0 0 4px 0; }}
   .bandeau p {{ font-size: 14px; color: {TEXTE_DOUX}; margin: 0; }}
