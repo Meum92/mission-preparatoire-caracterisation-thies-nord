@@ -19,8 +19,11 @@ st.set_page_config(page_title="Suivi caractérisation - Thiès et Nord/Saint-Lou
 # =====================================================================
 # REFERENTIEL
 # =====================================================================
-UID_RECRUTEMENT = "aH7Dg22auZKDZrAt3E2s3A"
-UID_DEPOTS = "a6DMnkeCF9nBiwjY4r2p2A"   # Depots sauvages, marches, hotels et restaurants
+UID_RECRUTEMENT = "avtc7cNZqLR4uHZcAivfBK"  # Recrutement des menages - MODECOM
+UID_DEPOTS = "asA3NFn6yaFp5FfwNBPLgB"       # Depots sauvages et activites economiques
+UID_ACTEURS = "aJwz2RxDWaGZuDpYTz8XPn"      # Acteurs de la pre-collecte et de la recuperation
+# anciennes versions des formulaires, remplacees : ignorees si elles restent dans les secrets
+UID_REMPLACES = {"aH7Dg22auZKDZrAt3E2s3A", "a6DMnkeCF9nBiwjY4r2p2A"}
 URL_KOBO = "https://kf.kobotoolbox.org"
 
 POLES = {"thies": "Pôle Thiès", "nord": "Pôle Nord / Saint-Louis"}
@@ -49,13 +52,16 @@ CIBLE_COMMUNE = 100
 CIBLE_RESERVE = 10
 
 LIBELLES = {
-    "motif_refus": {"pas_temps": "Pas le temps / trop contraignant",
-                    "mefiance": "Méfiance envers l'étude",
-                    "accord_chef": "Attendre l'accord du chef de ménage",
-                    "absence": "Absence prévue pendant le suivi", "autre": "Autre"},
-    "heure_passage": {"matin": "Matin (7 h – 10 h)", "midi": "Mi-journée (12 h – 15 h)",
-                      "soir": "Fin d'après-midi (16 h – 19 h)"},
+    "logement": {"villa_etage": "Villa / immeuble", "maison_basse": "Maison basse en dur",
+                 "concession": "Concession traditionnelle", "case_baraque": "Case / baraque"},
+    "evacuation": {"camion": "Camion SONAGED", "bac": "Bac / point de regroupement",
+                   "charrette": "Charrette payée", "depot_sauvage": "Dépôt sauvage",
+                   "brulage": "Brûlage / enfouissement"},
 }
+# noms du nouveau formulaire de recrutement -> noms utilises dans l'application
+RENOMMAGE_RECRUTEMENT = {"tel": "tel1", "nb_personnes": "nb_total", "statut": "statut_menage",
+                         "evacuation": "mode_evacuation", "present": "resident_periode",
+                         "activite_dom": "activite_domicile"}
 
 # =====================================================================
 # PRESENTATION (charte de l'app MODECOM Pole Nord)
@@ -157,9 +163,13 @@ def secrets_kobo():
         sec = dict(st.secrets.get("kobo", {}))
     except Exception:
         sec = {}
+    def uid(cle, defaut):
+        v = str(sec.get(cle, "") or "").strip()
+        return defaut if not v or v in UID_REMPLACES else v
     return {"url": sec.get("url", URL_KOBO), "token": sec.get("token", ""),
-            "uid": sec.get("uid_recrutement", UID_RECRUTEMENT),
-            "uid_depots": sec.get("uid_depots", UID_DEPOTS),
+            "uid": uid("uid_recrutement", UID_RECRUTEMENT),
+            "uid_depots": uid("uid_depots", UID_DEPOTS),
+            "uid_acteurs": uid("uid_acteurs", UID_ACTEURS),
             "uid_carac": sec.get("uid_caracterisation", "")}
 
 
@@ -170,14 +180,14 @@ def normaliser(brut):
     df = brut.copy()
     df.columns = [str(c).split("/")[-1] for c in df.columns]
     df = df.loc[:, ~df.columns.duplicated()]
-    for c in ["enqueteur", "pole", "departement", "commune", "quartier", "standing", "gps",
-              "consentement", "motif_refus", "eligible", "statut_menage", "code_menage",
-              "tel1", "nom_chef", "nom_repondant", "repere", "heure_passage", "date_visite",
-              "mode_evacuation", "_submission_time", "resident_periode", "evenement_prevu",
-              "activite_domicile", "accepte_sac", "accepte_passage"]:
+    df = df.rename(columns={k: v for k, v in RENOMMAGE_RECRUTEMENT.items() if v not in df.columns})
+    for c in ["enqueteur", "pole", "commune", "quartier", "standing", "gps", "consentement",
+              "eligible", "statut_menage", "code_menage", "tel1", "nom_chef", "logement",
+              "mode_evacuation", "_submission_time", "resident_periode", "activite_domicile",
+              "observations"]:
         if c not in df.columns:
             df[c] = ""
-    for c in ["num_ordre", "nb_total", "nb_repas"]:
+    for c in ["num_ordre", "nb_total"]:
         df[c] = pd.to_numeric(df.get(c), errors="coerce")
     for c in df.columns:
         if df[c].dtype == object:
@@ -185,9 +195,8 @@ def normaliser(brut):
 
     # l'eligibilite est recalculee si la colonne calculee manque
     if (df["eligible"] == "").all():
-        ok = ((df["resident_periode"] == "oui") & (df["evenement_prevu"] == "non") &
-              (df["activite_domicile"] == "non") & (df["accepte_sac"] == "oui") &
-              (df["accepte_passage"] == "oui"))
+        ok = ((df["consentement"] == "oui") & (df["resident_periode"] == "oui") &
+              (df["activite_domicile"] == "non"))
         df["eligible"] = np.where(ok, "oui", "non")
 
     df["commune_nom"] = df["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
@@ -196,9 +205,9 @@ def normaliser(brut):
     df["standing_nom"] = df["standing"].map(STANDINGS).fillna(df["standing"])
     df["statut_nom"] = df["statut_menage"].map({"titulaire": "Titulaire", "reserve": "Réserve"}).fillna("")
 
-    date = pd.to_datetime(df["date_visite"], errors="coerce")
-    sub = pd.to_datetime(df["_submission_time"], errors="coerce", utc=True).dt.tz_localize(None)
-    df["jour"] = date.fillna(sub).dt.normalize()
+    debut = pd.to_datetime(df.get("start", pd.Series("", index=df.index)), errors="coerce", utc=True)
+    sub = pd.to_datetime(df["_submission_time"], errors="coerce", utc=True)
+    df["jour"] = debut.fillna(sub).dt.tz_localize(None).dt.normalize()
 
     coords = df["gps"].str.split(" ", expand=True)
     if coords.shape[1] >= 2:
@@ -247,60 +256,162 @@ def controler(df):
 
 
 # =====================================================================
-# DEPOTS, MARCHES, HOTELS ET RESTAURANTS (formulaire d'identification)
+# DEPOTS SAUVAGES ET ACTIVITES ECONOMIQUES  |  ACTEURS INFORMELS
+# (libelles repris des listes de choix des formulaires Kobo)
 # =====================================================================
-TYPES_RELEVE = {"depot": "Dépôt sauvage", "marche": "Marché",
-                "hotel": "Hôtel / auberge / campement", "hotel_restaurant": "Hôtel avec restaurant",
-                "restaurant": "Restaurant / gargote / fast-food", "autre": "Autre établissement"}
-COUL_TYPE = {"Dépôt sauvage": "#E5484D", "Marché": "#F4A93B",
-             "Hôtel / auberge / campement": "#4C9BE8", "Hôtel avec restaurant": "#8E6CE8",
-             "Restaurant / gargote / fast-food": "#35C46F", "Autre établissement": "#9BA6A0"}
+TYPES_RELEVE = {"DS": "Dépôt sauvage", "MA": "Marché", "HO": "Hôtel",
+                "RE": "Restaurant / gargote", "QP": "Quai de pêche"}
+COUL_TYPE = {"Dépôt sauvage": "#E5484D", "Marché": "#F4A93B", "Hôtel": "#4C9BE8",
+             "Restaurant / gargote": "#35C46F", "Quai de pêche": "#8E6CE8"}
 LIBELLES_DEP = {
-    "type_site": {"terrain_vague": "Terrain vague", "bord_route": "Bord de route",
-                  "pres_marche": "Près d'un marché", "canal": "Canal", "berge": "Berge",
-                  "plage": "Plage", "carriere": "Carrière", "champ": "Champ",
-                  "cimetiere": "Cimetière", "autre": "Autre"},
-    "anciennete": {"moins_1m": "Moins d'un mois", "1_6m": "1 à 6 mois", "6_12m": "6 à 12 mois",
-                   "plus_1a": "Plus d'un an", "nsp": "Ne sait pas"},
-    "acces_camion": {"facile": "Facile", "partiel": "Partiel", "impossible": "Impossible"},
-    "oui_non": {"oui": "Oui", "non": "Non", "a_decider": "À décider", "a_confirmer": "À confirmer",
-                "nsp": "Ne sait pas"},
-    "heure_passage": {"matin": "Matin", "midi": "Midi", "soir": "Soir"},
+    "emplacement": {"terrain_vague": "Terrain vague", "bord_route": "Bord de route",
+                    "marche": "Abords de marché", "canal": "Canal / caniveau",
+                    "berge_plage": "Berge, plage, zone humide", "champ": "Champ / périphérie",
+                    "autre": "Autre"},
+    "dechets_dominants": {"om": "Ordures ménagères mélangées", "plastiques": "Plastiques et sachets",
+                          "organiques": "Déchets verts / de marché",
+                          "poisson": "Déchets de poisson / coquillages", "gravats": "Gravats / sable",
+                          "dangereux": "Déchets dangereux", "autre": "Autre"},
+    "pratiques": {"brulage": "Brûlage", "recuperateurs": "Récupérateurs", "animaux": "Animaux",
+                  "apports_recents": "Apports récents (< 48 h)", "habitations": "Habitations < 50 m"},
+    "acces": {"facile": "Facile", "partiel": "À proximité", "impossible": "Impossible"},
+    "activites_quai": {"mareyage": "Mareyage", "transformation": "Transformation",
+                       "glace_froid": "Glace / chambre froide", "reparation": "Réparation de pirogues"},
+    "evacuation": {"sonaged": "Collecte SONAGED", "prive": "Prestataire privé", "charrette": "Charrette",
+                   "depot_sauvage": "Dépôt sauvage", "brulage": "Brûlage",
+                   "eleveurs": "Éleveurs / farine de poisson", "mer": "Rejet en mer ou sur la plage"},
+    "oui_non": {"oui": "Oui", "non": "Non", "a_confirmer": "À confirmer"},
 }
-COLS_DEP = ["enqueteur", "date_visite", "pole", "departement", "commune", "quartier", "gps", "repere",
-            "type_releve", "type_releve_autre", "nom_etab", "num_ordre", "code_releve",
-            "type_site", "longueur", "largeur", "hauteur", "surface_m2", "volume_m3", "classe_taille",
-            "anciennete", "apports_recents", "flux_dominant", "brulage", "dangereux", "acces_camion",
-            "retenu_depot", "consentement", "nom_repondant", "fonction", "tel", "accord_suivi",
-            "heure_passage", "retenu", "mode_evacuation", "volume_jour_l", "_submission_time"]
+LIBELLES_ACT = {
+    "acteur": {"precollecteur": "Pré-collecteur / charretier",
+               "recuperateur_decharge": "Récupérateur en décharge",
+               "recuperateur_rue": "Récupérateur de rue",
+               "acheteur_revendeur": "Acheteur-revendeur / bana-bana",
+               "grossiste": "Grossiste", "recycleur": "Recycleur / artisan"},
+    "sexe": {"homme": "Homme", "femme": "Femme"},
+    "moyen": {"charrette": "Charrette", "tricycle": "Tricycle", "a_pied": "À pied / pousse-pousse",
+              "magasin": "Magasin / dépôt fixe", "camion": "Camion"},
+    "destination": {"point_regroupement": "Point de regroupement SONAGED", "decharge": "Décharge",
+                    "depot_sauvage": "Dépôt sauvage", "champs": "Champs / remblai"},
+    "destination_finale": {"local": "Recyclage local", "dakar": "Dakar", "export": "Export",
+                           "nsp": "Ne sait pas"},
+    "difficultes": {"prix": "Prix bas ou instables", "stockage": "Stockage", "transport": "Transport",
+                    "acces": "Accès aux gisements", "sante": "Santé", "harcelement": "Harcèlement",
+                    "financement": "Financement"},
+    "materiau": {"pet": "Bouteilles PET", "pehd": "Bidons PEHD", "pp": "Plastiques durs PP",
+                 "films": "Sachets / films", "ferraille": "Ferraille", "aluminium": "Aluminium / canettes",
+                 "cuivre": "Cuivre / laiton", "verre": "Verre", "carton_papier": "Cartons / papiers",
+                 "textiles": "Textiles", "restes": "Restes alimentaires, pain sec",
+                 "batteries_deee": "Batteries / DEEE", "autre": "Autre"},
+}
+# Plan d'action : 30 personnes a interroger par pole
+CIBLE_ACTEURS_POLE = 30
 
 
-def normaliser_depots(brut_d):
-    d = (brut_d.copy() if brut_d is not None else pd.DataFrame())
-    d.columns = [str(c).split("/")[-1] for c in d.columns]
-    d = d.loc[:, ~d.columns.duplicated()]
-    for c in COLS_DEP:
-        if c not in d.columns:
-            d[c] = ""
-    for c in ["surface_m2", "volume_m3", "volume_jour_l", "longueur", "largeur", "hauteur", "num_ordre"]:
-        d[c] = pd.to_numeric(d[c], errors="coerce")
-    for c in d.columns:
-        if d[c].dtype == object:
-            d[c] = d[c].fillna("").astype(str).str.strip()
-    d["type_nom"] = d["type_releve"].map(TYPES_RELEVE).fillna(d["type_releve"])
-    d["commune_nom"] = d["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
-    d["pole_nom"] = d["pole"].map(POLES).fillna("")
-    coords = d["gps"].str.split(" ", expand=True)
-    if coords.shape[1] >= 2:
-        d["lat"] = pd.to_numeric(coords[0], errors="coerce")
-        d["lon"] = pd.to_numeric(coords[1], errors="coerce")
+def libelles(serie, table):
+    """Traduit une colonne a choix multiples (codes separes par des espaces)."""
+    return serie.fillna("").astype(str).map(
+        lambda v: ", ".join(table.get(x, x) for x in v.split()) if v else "")
+
+
+def coords_gps(d, brut_d, colonne):
+    parts = d[colonne].astype(str).str.split(" ", expand=True) if colonne in d else pd.DataFrame()
+    if parts.shape[1] >= 2:
+        d["lat"] = pd.to_numeric(parts[0], errors="coerce")
+        d["lon"] = pd.to_numeric(parts[1], errors="coerce")
     else:
         d["lat"] = d["lon"] = np.nan
     if brut_d is not None and "_geolocation" in brut_d.columns:
         geo = brut_d["_geolocation"].apply(lambda v: v if isinstance(v, list) and len(v) == 2 else [None, None])
-        d["lat"] = d["lat"].fillna(pd.to_numeric(geo.str[0], errors="coerce"))
-        d["lon"] = d["lon"].fillna(pd.to_numeric(geo.str[1], errors="coerce"))
+        d["lat"] = d["lat"].fillna(pd.to_numeric(geo.str[0], errors="coerce").values)
+        d["lon"] = d["lon"].fillna(pd.to_numeric(geo.str[1], errors="coerce").values)
     return d
+
+
+def preparer(brut_d, colonnes):
+    d = (brut_d.copy() if brut_d is not None else pd.DataFrame()).reset_index(drop=True)
+    d.columns = [str(c).split("/")[-1] for c in d.columns]
+    d = d.loc[:, ~d.columns.duplicated()]
+    for c in colonnes:
+        if c not in d.columns:
+            d[c] = ""
+    for c in d.columns:
+        if d[c].dtype == object and c != "materiaux":
+            d[c] = d[c].apply(lambda v: v if isinstance(v, list) else ("" if pd.isna(v) else str(v).strip()))
+    d["commune_nom"] = d["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
+    d["pole_nom"] = d["commune"].map(lambda c: POLES.get(COMMUNES[c][2]) if c in COMMUNES else "")
+    return d
+
+
+COLS_DEP = ["enqueteur", "commune", "quartier", "gps", "type", "nom", "num_ordre", "code",
+            "emplacement", "longueur", "largeur", "hauteur", "volume_m3", "dechets_dominants",
+            "pratiques", "acces", "contact", "tel", "taille", "taux_occupation", "activites_quai",
+            "dechets_jour", "evacuation", "accord_suivi", "retenu", "observations"]
+
+
+def normaliser_depots(brut_d):
+    d = preparer(brut_d, COLS_DEP)
+    for c in ["volume_m3", "longueur", "largeur", "hauteur", "num_ordre", "taux_occupation"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d["type_nom"] = d["type"].map(TYPES_RELEVE).fillna(d["type"])
+    return coords_gps(d, brut_d, "gps")
+
+
+COLS_ACT = ["enqueteur", "commune", "quartier", "Record_your_current_location", "consentement",
+            "acteur", "sexe", "tel", "moyen", "nb_menages", "tarif", "destination", "lieux",
+            "destination_finale", "difficultes", "observations"]
+
+
+def normaliser_acteurs(brut_a):
+    d = preparer(brut_a, COLS_ACT)
+    for c in ["nb_menages", "tarif"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d["acteur_nom"] = d["acteur"].map(LIBELLES_ACT["acteur"]).fillna(d["acteur"])
+    return coords_gps(d, brut_a, "Record_your_current_location")
+
+
+def materiaux_acteurs(d):
+    """Une ligne par materiau declare (groupe repete « materiaux » du formulaire)."""
+    lignes = []
+    if "materiaux" not in d.columns:
+        return pd.DataFrame(columns=["Commune", "Acteur", "Matériau", "kg/semaine", "Prix d'achat",
+                                     "Prix de vente"])
+    for _, r in d.iterrows():
+        items = r["materiaux"] if isinstance(r["materiaux"], list) else []
+        for it in items:
+            v = {str(k).split("/")[-1]: x for k, x in it.items()}
+            code = next((x for x in v.values() if str(x) in LIBELLES_ACT["materiau"]), "")
+            lignes.append({"Commune": r["commune_nom"], "Acteur": r["acteur_nom"],
+                           "Matériau": LIBELLES_ACT["materiau"].get(code, code),
+                           "kg/semaine": pd.to_numeric(v.get("kg_semaine"), errors="coerce"),
+                           "Prix d'achat": pd.to_numeric(v.get("prix_achat"), errors="coerce"),
+                           "Prix de vente": pd.to_numeric(v.get("prix_vente"), errors="coerce")})
+    return pd.DataFrame(lignes, columns=["Commune", "Acteur", "Matériau", "kg/semaine",
+                                         "Prix d'achat", "Prix de vente"])
+
+
+def carte_points(pts, couleurs, colonne_type, info, cle):
+    import folium
+    from streamlit_folium import st_folium
+    if pts.empty:
+        st.caption("Aucune position GPS pour l'instant : les points apparaîtront ici au fil des envois.")
+    m = folium.Map(location=[14.5, -14.5] if pts.empty else [pts["lat"].mean(), pts["lon"].mean()],
+                   zoom_start=7 if pts.empty else 9, tiles="OpenStreetMap", control_scale=True)
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri", name="Satellite").add_to(m)
+    for nom_t, coul in couleurs.items():
+        g = folium.FeatureGroup(name=nom_t)
+        for _, r in pts[pts[colonne_type] == nom_t].iterrows():
+            folium.CircleMarker([r["lat"], r["lon"]], radius=6, color="#10151A", weight=1, fill=True,
+                                fill_color=coul, fill_opacity=.9, tooltip=nom_t,
+                                popup=folium.Popup(info(r), max_width=260)).add_to(g)
+        g.add_to(m)
+    folium.LayerControl(collapsed=False).add_to(m)
+    if not pts.empty:
+        m.fit_bounds([[pts["lat"].min(), pts["lon"].min()], [pts["lat"].max(), pts["lon"].max()]],
+                     padding=(20, 20), max_zoom=16)
+    st_folium(m, height=500, width="stretch", returned_objects=[], key=cle)
 
 
 # =====================================================================
@@ -341,13 +452,16 @@ source = st.sidebar.radio("Données", ["KoboToolbox", "Fichier exporté"],
                           index=0, label_visibility="collapsed")
 brut, maj = None, None
 brut_dep = None
+brut_act = None
 
 if source == "KoboToolbox":
     token = sec["token"] or st.sidebar.text_input("Jeton d'API Kobo", type="password",
                                                    help="Kobo : Compte, Sécurité, Jeton d'API")
     uid = st.sidebar.text_input("Formulaire recrutement des ménages", sec["uid"])
-    uid_dep = st.sidebar.text_input("Formulaire dépôts, marchés, hôtels et restaurants",
+    uid_dep = st.sidebar.text_input("Formulaire dépôts sauvages et activités économiques",
                                     sec["uid_depots"])
+    uid_act = st.sidebar.text_input("Formulaire acteurs de la pré-collecte et de la récupération",
+                                    sec["uid_acteurs"])
     if st.sidebar.button("Actualiser", width="stretch"):
         charger_kobo.clear()
     if token:
@@ -358,15 +472,23 @@ if source == "KoboToolbox":
         try:
             brut_dep, _ = charger_kobo(sec["url"], token, uid_dep)
         except Exception as e:
-            st.sidebar.error(f"Lecture du formulaire dépôts et établissements impossible : {e}")
+            st.sidebar.error(f"Lecture du formulaire dépôts et activités économiques impossible : {e}")
+        try:
+            brut_act, _ = charger_kobo(sec["url"], token, uid_act)
+        except Exception as e:
+            st.sidebar.error(f"Lecture du formulaire acteurs impossible : {e}")
 elif source == "Fichier exporté":
     f = st.sidebar.file_uploader("Export recrutement des ménages (XLSX ou CSV, noms XML)",
                                  type=["xlsx", "csv"])
     if f:
         brut, maj = lire_fichier(f), pd.Timestamp.now()
-    f2 = st.sidebar.file_uploader("Export dépôts, marchés, hôtels et restaurants", type=["xlsx", "csv"])
+    f2 = st.sidebar.file_uploader("Export dépôts sauvages et activités économiques", type=["xlsx", "csv"])
     if f2:
         brut_dep = lire_fichier(f2)
+    f3 = st.sidebar.file_uploader("Export acteurs de la pré-collecte et de la récupération",
+                                  type=["xlsx", "csv"])
+    if f3:
+        brut_act = lire_fichier(f3)
 
 bandeau("Suivi de la campagne de caractérisation des déchets : Pôles Thiès et Nord/Saint-Louis",
         "Phase 1 : recrutement des ménages (21 au 27 décembre 2026) · "
@@ -398,13 +520,18 @@ dep_tout = normaliser_depots(brut_dep)
 dep = dep_tout[dep_tout["commune"].isin(communes) | ~dep_tout["commune"].isin(COMMUNES)]
 if enq:
     dep = dep[dep["enqueteur"].isin(enq)]
+act_tout = normaliser_acteurs(brut_act)
+act = act_tout[act_tout["commune"].isin(communes) | ~act_tout["commune"].isin(COMMUNES)]
+if enq:
+    act = act[act["enqueteur"].isin(enq)]
 
 # =====================================================================
 # ONGLETS
 # =====================================================================
-o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_dep, o_carac = st.tabs(
+o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_dep, o_act, o_carac = st.tabs(
     ["Avancement", "Carte", "Quartiers", "Qualité", "Enquêteurs", "Profil des ménages",
-     "Liste des ménages", "Dépôts, marchés, hôtels, restos", "Caractérisation (phase 2)"])
+     "Liste des ménages", "Dépôts et activités économiques", "Acteurs informels",
+     "Caractérisation (phase 2)"])
 
 # ---------------- Avancement
 with o_av:
@@ -567,16 +694,11 @@ with o_qual:
         st.download_button("Exporter les anomalies (Excel)", vers_excel({"Anomalies": vue}),
                            "anomalies_recrutement.xlsx")
     rubrique("Refus et non-éligibilité")
-    r1, r2 = st.columns(2)
-    refus = df[df["consentement"] == "non"]["motif_refus"].map(LIBELLES["motif_refus"]).value_counts()
-    r1.dataframe(refus.rename("Refus").rename_axis("Motif"), width="stretch")
-    crit = {"Absent du 5 au 12 janvier": df["resident_periode"] == "non",
-            "Événement prévu": df["evenement_prevu"] == "oui",
-            "Activité à domicile": df["activite_domicile"] == "oui",
-            "Refuse le sac": df["accepte_sac"] == "non",
-            "Personne pour remettre le sac": df["accepte_passage"] == "non"}
-    r2.dataframe(pd.Series({k: int(v.sum()) for k, v in crit.items()}, name="Ménages")
-                 .rename_axis("Critère non rempli"), width="stretch")
+    crit = {"Refus de participer": df["consentement"] == "non",
+            "Absent du 5 au 12 janvier ou cérémonie prévue": df["resident_periode"] == "non",
+            "Activité à domicile produisant des déchets": df["activite_domicile"] == "oui"}
+    st.dataframe(pd.Series({k: int(v.sum()) for k, v in crit.items()}, name="Ménages")
+                 .rename_axis("Motif"), width="stretch")
 
 # ---------------- Enqueteurs
 with o_enq:
@@ -608,14 +730,13 @@ with o_prof:
     if True:
         def moy(col):
             return "–" if rec[col].dropna().empty else f"{rec[col].mean():.1f}"
-        c = st.columns(3)
-        fiche(c[0], "Taille moyenne", moy("nb_total"), "personnes par ménage")
-        fiche(c[1], "Aux repas", moy("nb_repas"), "personnes en moyenne")
-        fiche(c[2], "Population couverte", f"{int(rec['nb_total'].sum()):,}".replace(",", " "),
+        c = st.columns(2)
+        fiche(c[0], "Personnes par ménage", moy("nb_total"), "qui mangent habituellement au ménage")
+        fiche(c[1], "Population couverte", f"{int(rec['nb_total'].sum()):,}".replace(",", " "),
               "personnes dans les ménages recrutés")
         p1, p2 = st.columns(2)
         with p1:
-            rubrique("Taille moyenne par standing")
+            rubrique("Personnes par ménage, par standing")
             t = (rec.groupby(["commune_nom", "standing_nom"])["nb_total"].mean().round(1)
                  .unstack(fill_value=np.nan) if not rec.empty else pd.DataFrame())
             t = t.reindex(index=[COMMUNES[c][0] for c in communes], columns=list(STANDINGS.values()))
@@ -623,13 +744,19 @@ with o_prof:
         with p2:
             rubrique("Mode d'évacuation des déchets")
             ev = (rec["mode_evacuation"].str.split(" ").explode().replace("", np.nan).dropna()
-                  .value_counts().reset_index())
+                  .map(lambda v: LIBELLES["evacuation"].get(v, v)).value_counts().reset_index())
             ev.columns = ["Mode", "Ménages"]
             if ev.empty:
                 attente("Pas encore de ménage recruté.")
             fig = px.bar(ev, x="Ménages", y="Mode", orientation="h", color_discrete_sequence=[VERT])
             fig.update_yaxes(title=None, categoryorder="total ascending")
             st.plotly_chart(habiller(fig, 300), width="stretch")
+        rubrique("Type de logement par standing")
+        lg = (rec.assign(Logement=rec["logement"].map(LIBELLES["logement"]).fillna(rec["logement"]))
+              .groupby(["Logement", "standing_nom"]).size().unstack(fill_value=0) if not rec.empty
+              else pd.DataFrame())
+        st.dataframe(lg.reindex(index=list(LIBELLES["logement"].values()), columns=list(STANDINGS.values()),
+                                fill_value=0).fillna(0).astype(int), width="stretch")
 
 # ---------------- Liste
 with o_liste:
@@ -638,11 +765,11 @@ with o_liste:
     if True:
         cols = {"code_menage": "Code", "statut_nom": "Statut", "pole_nom": "Pôle",
                 "commune_nom": "Commune", "quartier": "Quartier", "standing_nom": "Standing",
-                "nom_chef": "Chef de ménage", "nom_repondant": "Répondant", "tel1": "Téléphone",
-                "repere": "Repère", "heure_passage": "Passage", "nb_total": "Taille",
-                "enqueteur": "Enquêteur", "lat": "Latitude", "lon": "Longitude"}
+                "nom_chef": "Chef de ménage", "tel1": "Téléphone", "nb_total": "Personnes",
+                "logement": "Logement", "enqueteur": "Enquêteur", "observations": "Observations",
+                "lat": "Latitude", "lon": "Longitude"}
         liste = rec[list(cols)].rename(columns=cols)
-        liste["Passage"] = liste["Passage"].map(LIBELLES["heure_passage"]).fillna(liste["Passage"])
+        liste["Logement"] = liste["Logement"].map(LIBELLES["logement"]).fillna(liste["Logement"])
         liste = liste.sort_values(["Pôle", "Commune", "Standing", "Statut", "Code"])
         cherche = st.text_input("Rechercher (code, nom, téléphone, quartier)")
         if cherche:
@@ -654,22 +781,19 @@ with o_liste:
                            vers_excel({"Tous": liste, **par_commune}),
                            "menages_recrutes_MODECOM.xlsx")
 
-# ---------------- Depots, marches, hotels et restaurants
+# ---------------- Depots sauvages et activites economiques
 with o_dep:
-    import folium as _folium
-    from streamlit_folium import st_folium as _st_folium
-
-    st.caption("Formulaire Kobo « Dépôts sauvages, marchés, hôtels et restaurants (Pôles Thiès et Nord) ».")
-    est_depot = dep["type_releve"] == "depot"
-    etab = dep[~est_depot & (dep["type_releve"] != "")]
-    c = st.columns(5)
-    fiche(c[0], "Relevés", f"{len(dep)}", "toutes fiches confondues")
-    fiche(c[1], "Dépôts sauvages", f"{int(est_depot.sum())}",
-          f"{int((dep.loc[est_depot, 'retenu_depot'] == 'oui').sum())} proposés pour la caractérisation")
-    fiche(c[2], "Marchés", f"{int((dep['type_releve'] == 'marche').sum())}")
-    fiche(c[3], "Hôtels", f"{int(dep['type_releve'].isin(['hotel', 'hotel_restaurant']).sum())}")
-    fiche(c[4], "Restaurants", f"{int((dep['type_releve'] == 'restaurant').sum())}",
-          f"{int((etab['accord_suivi'] == 'oui').sum())} établissements d'accord pour le suivi")
+    st.caption("Formulaire Kobo « Dépôts sauvages et activités économiques ».")
+    est_depot = dep["type"] == "DS"
+    etab = dep[~est_depot & (dep["type"] != "")]
+    c = st.columns(6)
+    fiche(c[0], "Dépôts sauvages", f"{int(est_depot.sum())}",
+          f"{int((dep.loc[est_depot, 'retenu'] == 'oui').sum())} proposés caractérisation")
+    for col, (code, titre) in zip(c[1:], [("MA", "Marchés"), ("HO", "Hôtels"),
+                                          ("RE", "Restaurants"), ("QP", "Quais de pêche")]):
+        fiche(col, titre, f"{int((dep['type'] == code).sum())}")
+    fiche(c[5], "Accord pour le suivi", f"{int((etab['accord_suivi'] == 'oui').sum())}",
+          f"sur {len(etab)} établissements")
 
     rubrique("Relevés par commune et par type")
     t = (dep.groupby(["commune", "type_nom"]).size().unstack(fill_value=0) if not dep.empty
@@ -680,72 +804,112 @@ with o_dep:
     st.dataframe(t, hide_index=True, width="stretch")
 
     rubrique("Carte des relevés")
-    pd_pts = dep.dropna(subset=["lat", "lon"])
-    if pd_pts.empty:
-        st.caption("Aucune position GPS pour l'instant : les relevés apparaîtront ici au fil des envois.")
-    m = _folium.Map(location=[14.5, -14.5] if pd_pts.empty else [pd_pts["lat"].mean(), pd_pts["lon"].mean()],
-                    zoom_start=7 if pd_pts.empty else 9, tiles="OpenStreetMap", control_scale=True)
-    _folium.TileLayer(
-        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        attr="Esri", name="Satellite").add_to(m)
-    for nom_t, coul in COUL_TYPE.items():
-        g = _folium.FeatureGroup(name=nom_t)
-        for _, r in pd_pts[pd_pts["type_nom"] == nom_t].iterrows():
-            detail = (f"Volume estimé : {r['volume_m3']:.1f} m³ ({r['classe_taille']})"
-                      if r["type_releve"] == "depot" and pd.notna(r["volume_m3"]) else r["nom_etab"])
-            _folium.CircleMarker(
-                [r["lat"], r["lon"]], radius=6, color="#10151A", weight=1, fill=True,
-                fill_color=coul, fill_opacity=.9,
-                tooltip=f"{r['code_releve']} · {nom_t}",
-                popup=_folium.Popup(f"<b>{r['code_releve']}</b><br>{nom_t}<br>{r['commune_nom']} · "
-                                    f"{r['quartier']}<br>{detail}", max_width=260)).add_to(g)
-        g.add_to(m)
-    _folium.LayerControl(collapsed=False).add_to(m)
-    if not pd_pts.empty:
-        m.fit_bounds([[pd_pts["lat"].min(), pd_pts["lon"].min()], [pd_pts["lat"].max(), pd_pts["lon"].max()]],
-                     padding=(20, 20), max_zoom=16)
-    _st_folium(m, height=520, width="stretch", returned_objects=[], key="carte_depots")
+
+    def _info_dep(r):
+        detail = (f"Volume estimé : {r['volume_m3']:.1f} m³" if r["type"] == "DS" and pd.notna(r["volume_m3"])
+                  else r["nom"])
+        return f"<b>{r['code']}</b><br>{r['type_nom']}<br>{r['commune_nom']} · {r['quartier']}<br>{detail}"
+    carte_points(dep.dropna(subset=["lat", "lon"]), COUL_TYPE, "type_nom", _info_dep, "carte_depots")
 
     rubrique("Dépôts sauvages")
-    cols_d = {"code_releve": "Code", "commune_nom": "Commune", "quartier": "Quartier",
-              "type_site": "Emplacement", "surface_m2": "Surface (m²)", "volume_m3": "Volume (m³)",
-              "classe_taille": "Taille", "anciennete": "Ancienneté", "apports_recents": "Apports < 48 h",
-              "flux_dominant": "Déchets dominants", "brulage": "Brûlage", "dangereux": "Déchets dangereux",
-              "acces_camion": "Accès camion", "retenu_depot": "Proposé caractérisation",
-              "enqueteur": "Enquêteur"}
-    td = dep.loc[est_depot, list(cols_d)].rename(columns=cols_d)
-    td["Emplacement"] = td["Emplacement"].map(LIBELLES_DEP["type_site"]).fillna(td["Emplacement"])
-    td["Ancienneté"] = td["Ancienneté"].map(LIBELLES_DEP["anciennete"]).fillna(td["Ancienneté"])
-    td["Accès camion"] = td["Accès camion"].map(LIBELLES_DEP["acces_camion"]).fillna(td["Accès camion"])
-    for col in ["Apports < 48 h", "Brûlage", "Déchets dangereux", "Proposé caractérisation"]:
-        td[col] = td[col].map(LIBELLES_DEP["oui_non"]).fillna(td[col])
+    td = pd.DataFrame({
+        "Code": dep.loc[est_depot, "code"], "Commune": dep.loc[est_depot, "commune_nom"],
+        "Quartier": dep.loc[est_depot, "quartier"],
+        "Emplacement": dep.loc[est_depot, "emplacement"].map(LIBELLES_DEP["emplacement"]),
+        "Volume (m³)": dep.loc[est_depot, "volume_m3"],
+        "Déchets dominants": libelles(dep.loc[est_depot, "dechets_dominants"], LIBELLES_DEP["dechets_dominants"]),
+        "Observé sur place": libelles(dep.loc[est_depot, "pratiques"], LIBELLES_DEP["pratiques"]),
+        "Accès camion": dep.loc[est_depot, "acces"].map(LIBELLES_DEP["acces"]),
+        "Proposé caractérisation": dep.loc[est_depot, "retenu"].map(LIBELLES_DEP["oui_non"]),
+        "Enquêteur": dep.loc[est_depot, "enqueteur"]})
     st.dataframe(td, hide_index=True, width="stretch")
 
-    rubrique("Marchés, hôtels et restaurants")
-    cols_e = {"code_releve": "Code", "type_nom": "Type", "nom_etab": "Nom", "commune_nom": "Commune",
-              "quartier": "Quartier", "nom_repondant": "Personne rencontrée", "tel": "Téléphone",
-              "accord_suivi": "Accord pour le suivi", "heure_passage": "Passage",
-              "retenu": "Proposé caractérisation", "volume_jour_l": "Volume par jour (L)",
-              "enqueteur": "Enquêteur"}
-    te = etab[list(cols_e)].rename(columns=cols_e)
-    for col in ["Accord pour le suivi", "Proposé caractérisation"]:
-        te[col] = te[col].map(LIBELLES_DEP["oui_non"]).fillna(te[col])
-    te["Passage"] = te["Passage"].map(LIBELLES_DEP["heure_passage"]).fillna(te["Passage"])
+    rubrique("Marchés, hôtels, restaurants et quais de pêche")
+    te = pd.DataFrame({
+        "Code": etab["code"], "Type": etab["type_nom"], "Nom": etab["nom"],
+        "Commune": etab["commune_nom"], "Quartier": etab["quartier"],
+        "Personne rencontrée": etab["contact"], "Téléphone": etab["tel"], "Taille": etab["taille"],
+        "Taux d'occupation (%)": etab["taux_occupation"],
+        "Activités du quai": libelles(etab["activites_quai"], LIBELLES_DEP["activites_quai"]),
+        "Déchets par jour": etab["dechets_jour"],
+        "Évacuation": libelles(etab["evacuation"], LIBELLES_DEP["evacuation"]),
+        "Accord pour le suivi": etab["accord_suivi"].map(LIBELLES_DEP["oui_non"]),
+        "Proposé caractérisation": etab["retenu"].map(LIBELLES_DEP["oui_non"]),
+        "Enquêteur": etab["enqueteur"]})
     st.dataframe(te, hide_index=True, width="stretch")
 
-    codes_d = dep.loc[dep["code_releve"] != "", "code_releve"]
-    doublons = dep[dep["code_releve"].isin(codes_d[codes_d.duplicated()])]
-    sans_gps = dep[dep["lat"].isna() & (dep["type_releve"] != "")]
+    codes_d = dep.loc[dep["code"] != "", "code"]
+    doublons = dep[dep["code"].isin(codes_d[codes_d.duplicated()])]
+    sans_gps = dep[dep["lat"].isna() & (dep["type"] != "")]
     if not doublons.empty or not sans_gps.empty:
         rubrique("Fiches à reprendre")
         a = pd.concat([doublons.assign(Contrôle="Code en double"), sans_gps.assign(Contrôle="GPS manquant")])
-        st.dataframe(a[["Contrôle", "code_releve", "type_nom", "commune_nom", "quartier", "enqueteur"]]
-                     .rename(columns={"code_releve": "Code", "type_nom": "Type", "commune_nom": "Commune",
+        st.dataframe(a[["Contrôle", "code", "type_nom", "commune_nom", "quartier", "enqueteur"]]
+                     .rename(columns={"code": "Code", "type_nom": "Type", "commune_nom": "Commune",
                                       "quartier": "Quartier", "enqueteur": "Enquêteur"}),
                      hide_index=True, width="stretch")
     st.download_button("Télécharger les relevés (Excel)",
                        vers_excel({"Dépôts sauvages": td, "Établissements": te}),
-                       "depots_marches_hotels_restaurants.xlsx")
+                       "depots_et_activites_economiques.xlsx")
+
+# ---------------- Acteurs informels
+with o_act:
+    st.caption("Formulaire Kobo « Acteurs de la pré-collecte et de la récupération ». "
+               "Plan d'action : 30 personnes à interroger par pôle.")
+    ok = act[act["consentement"] == "oui"]
+    c = st.columns(5)
+    for col, (nom_p, code_p) in zip(c[:2], [(POLES["thies"], "thies"), (POLES["nord"], "nord")]):
+        n = int((ok["pole_nom"] == nom_p).sum())
+        fiche(col, nom_p.split(" /")[0], f"{n}", f"entretiens sur {CIBLE_ACTEURS_POLE}", "normal")
+    fiche(c[2], "Pré-collecteurs", f"{int((ok['acteur'] == 'precollecteur').sum())}")
+    fiche(c[3], "Récupérateurs",
+          f"{int(ok['acteur'].isin(['recuperateur_decharge', 'recuperateur_rue']).sum())}",
+          "en décharge et de rue")
+    fiche(c[4], "Acheteurs et recycleurs",
+          f"{int(ok['acteur'].isin(['acheteur_revendeur', 'grossiste', 'recycleur']).sum())}",
+          "revendeurs, grossistes, recycleurs")
+
+    rubrique("Entretiens par commune et par type d'acteur")
+    ta = (ok.groupby(["commune", "acteur_nom"]).size().unstack(fill_value=0) if not ok.empty
+          else pd.DataFrame())
+    ta = ta.reindex(index=communes, columns=list(LIBELLES_ACT["acteur"].values()), fill_value=0)
+    ta = ta.fillna(0).astype(int)
+    ta.insert(0, "Commune", [COMMUNES[x][0] for x in ta.index])
+    ta["Total"] = ta[list(LIBELLES_ACT["acteur"].values())].sum(axis=1)
+    st.dataframe(ta, hide_index=True, width="stretch")
+
+    rubrique("Carte des acteurs")
+    coul_act = dict(zip(LIBELLES_ACT["acteur"].values(),
+                        ["#F4A93B", "#E5484D", "#4C9BE8", "#35C46F", "#8E6CE8", "#9BA6A0"]))
+    carte_points(ok.dropna(subset=["lat", "lon"]), coul_act, "acteur_nom",
+                 lambda r: f"<b>{r['acteur_nom']}</b><br>{r['commune_nom']} · {r['quartier']}",
+                 "carte_acteurs")
+
+    rubrique("Matériaux récupérés ou achetés")
+    mat = materiaux_acteurs(ok)
+    if mat.empty:
+        attente("Pas encore de matériau déclaré.")
+    else:
+        sm = (mat.groupby("Matériau").agg(Acteurs=("Matériau", "size"), **{
+            "kg/semaine (total)": ("kg/semaine", "sum"),
+            "Prix d'achat moyen (FCFA/kg)": ("Prix d'achat", "mean"),
+            "Prix de vente moyen (FCFA/kg)": ("Prix de vente", "mean")}).round(0).reset_index()
+              .sort_values("kg/semaine (total)", ascending=False))
+        st.dataframe(sm, hide_index=True, width="stretch")
+
+    rubrique("Liste des acteurs interrogés")
+    tl = pd.DataFrame({
+        "Commune": ok["commune_nom"], "Quartier": ok["quartier"], "Acteur": ok["acteur_nom"],
+        "Sexe": ok["sexe"].map(LIBELLES_ACT["sexe"]), "Téléphone": ok["tel"],
+        "Moyen de travail": ok["moyen"].map(LIBELLES_ACT["moyen"]),
+        "Ménages desservis": ok["nb_menages"], "Tarif mensuel (FCFA)": ok["tarif"],
+        "Vidage des déchets": libelles(ok["destination"], LIBELLES_ACT["destination"]),
+        "Destination finale": libelles(ok["destination_finale"], LIBELLES_ACT["destination_finale"]),
+        "Difficultés": libelles(ok["difficultes"], LIBELLES_ACT["difficultes"]),
+        "Enquêteur": ok["enqueteur"]})
+    st.dataframe(tl, hide_index=True, width="stretch")
+    st.download_button("Télécharger les acteurs (Excel)",
+                       vers_excel({"Acteurs": tl, "Matériaux": mat}), "acteurs_informels.xlsx")
 
 # ---------------- Caracterisation (phase 2)
 with o_carac:
