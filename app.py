@@ -298,6 +298,11 @@ LIBELLES_ACT = {
     "difficultes": {"prix": "Prix bas ou instables", "stockage": "Stockage", "transport": "Transport",
                     "acces": "Accès aux gisements", "sante": "Santé", "harcelement": "Harcèlement",
                     "financement": "Financement"},
+    "lieux": {"menages": "Ménages", "rues_depots": "Rues, dépôts sauvages", "decharge": "Décharge",
+              "marches": "Marchés, hôtels, restaurants", "quais": "Quais de pêche",
+              "achat": "Achat à d'autres récupérateurs"},
+    "vendu_a": {"revendeur": "Acheteur-revendeur", "grossiste": "Grossiste", "recycleur": "Recycleur local",
+                "usine": "Usine / exportateur", "eleveur": "Éleveur", "non_vendu": "Non vendu"},
     "materiau": {"pet": "Bouteilles PET", "pehd": "Bidons PEHD", "pp": "Plastiques durs PP",
                  "films": "Sachets / films", "ferraille": "Ferraille", "aluminium": "Aluminium / canettes",
                  "cuivre": "Cuivre / laiton", "verre": "Verre", "carton_papier": "Cartons / papiers",
@@ -312,6 +317,21 @@ def libelles(serie, table):
     """Traduit une colonne a choix multiples (codes separes par des espaces)."""
     return serie.fillna("").astype(str).map(
         lambda v: ", ".join(table.get(x, x) for x in v.split()) if v else "")
+
+
+def liens_photos(d, colonne):
+    """URL de la photo d'une colonne, d'apres les pieces jointes Kobo (_attachments)."""
+    def lien(r):
+        nom = str(r.get(colonne, "") or "")
+        pj = r.get("_attachments")
+        if not nom or not isinstance(pj, list):
+            return None
+        for a in pj:
+            fichier = str(a.get("filename", "") or a.get("media_file_basename", ""))
+            if fichier.endswith(nom.replace(" ", "_")) or fichier.endswith(nom):
+                return a.get("download_large_url") or a.get("download_url")
+        return None
+    return d.apply(lien, axis=1) if not d.empty else pd.Series(dtype=object)
 
 
 def coords_gps(d, brut_d, colonne):
@@ -336,7 +356,7 @@ def preparer(brut_d, colonnes):
         if c not in d.columns:
             d[c] = ""
     for c in d.columns:
-        if d[c].dtype == object and c != "materiaux":
+        if d[c].dtype == object and c not in ("materiaux", "_attachments"):
             d[c] = d[c].apply(lambda v: v if isinstance(v, list) else ("" if pd.isna(v) else str(v).strip()))
     d["commune_nom"] = d["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
     d["pole_nom"] = d["commune"].map(lambda c: POLES.get(COMMUNES[c][2]) if c in COMMUNES else "")
@@ -346,7 +366,7 @@ def preparer(brut_d, colonnes):
 COLS_DEP = ["enqueteur", "commune", "quartier", "gps", "type", "nom", "num_ordre", "code",
             "emplacement", "longueur", "largeur", "hauteur", "volume_m3", "dechets_dominants",
             "pratiques", "acces", "contact", "tel", "taille", "taux_occupation", "activites_quai",
-            "dechets_jour", "evacuation", "accord_suivi", "retenu", "observations"]
+            "dechets_jour", "evacuation", "accord_suivi", "retenu", "photo", "observations"]
 
 
 def normaliser_depots(brut_d):
@@ -354,12 +374,14 @@ def normaliser_depots(brut_d):
     for c in ["volume_m3", "longueur", "largeur", "hauteur", "num_ordre", "taux_occupation"]:
         d[c] = pd.to_numeric(d[c], errors="coerce")
     d["type_nom"] = d["type"].map(TYPES_RELEVE).fillna(d["type"])
+    d["photo_lien"] = liens_photos(d, "photo")
     return coords_gps(d, brut_d, "gps")
 
 
 COLS_ACT = ["enqueteur", "commune", "quartier", "Record_your_current_location", "consentement",
             "acteur", "sexe", "tel", "moyen", "nb_menages", "tarif", "destination", "lieux",
-            "destination_finale", "difficultes", "observations"]
+            "destination_finale", "difficultes", "observations",
+            "Point_and_shoot_Use_mera_to_take_a_photo", "Point_and_shoot_Use_mera_to_take_a_photo_001"]
 
 
 def normaliser_acteurs(brut_a):
@@ -367,6 +389,8 @@ def normaliser_acteurs(brut_a):
     for c in ["nb_menages", "tarif"]:
         d[c] = pd.to_numeric(d[c], errors="coerce")
     d["acteur_nom"] = d["acteur"].map(LIBELLES_ACT["acteur"]).fillna(d["acteur"])
+    d["photo1_lien"] = liens_photos(d, "Point_and_shoot_Use_mera_to_take_a_photo")
+    d["photo2_lien"] = liens_photos(d, "Point_and_shoot_Use_mera_to_take_a_photo_001")
     return coords_gps(d, brut_a, "Record_your_current_location")
 
 
@@ -375,19 +399,22 @@ def materiaux_acteurs(d):
     lignes = []
     if "materiaux" not in d.columns:
         return pd.DataFrame(columns=["Commune", "Acteur", "Matériau", "kg/semaine", "Prix d'achat",
-                                     "Prix de vente"])
+                                     "Prix de vente", "Vendu à"])
     for _, r in d.iterrows():
         items = r["materiaux"] if isinstance(r["materiaux"], list) else []
         for it in items:
             v = {str(k).split("/")[-1]: x for k, x in it.items()}
             code = next((x for x in v.values() if str(x) in LIBELLES_ACT["materiau"]), "")
+            vendu = next((x for x in v.values() if isinstance(x, str) and x.split()
+                          and all(p in LIBELLES_ACT["vendu_a"] for p in x.split())), "")
             lignes.append({"Commune": r["commune_nom"], "Acteur": r["acteur_nom"],
                            "Matériau": LIBELLES_ACT["materiau"].get(code, code),
                            "kg/semaine": pd.to_numeric(v.get("kg_semaine"), errors="coerce"),
                            "Prix d'achat": pd.to_numeric(v.get("prix_achat"), errors="coerce"),
-                           "Prix de vente": pd.to_numeric(v.get("prix_vente"), errors="coerce")})
+                           "Prix de vente": pd.to_numeric(v.get("prix_vente"), errors="coerce"),
+                           "Vendu à": ", ".join(LIBELLES_ACT["vendu_a"][p] for p in vendu.split())})
     return pd.DataFrame(lignes, columns=["Commune", "Acteur", "Matériau", "kg/semaine",
-                                         "Prix d'achat", "Prix de vente"])
+                                         "Prix d'achat", "Prix de vente", "Vendu à"])
 
 
 def carte_points(pts, couleurs, colonne_type, info, cle):
@@ -816,13 +843,16 @@ with o_dep:
         "Code": dep.loc[est_depot, "code"], "Commune": dep.loc[est_depot, "commune_nom"],
         "Quartier": dep.loc[est_depot, "quartier"],
         "Emplacement": dep.loc[est_depot, "emplacement"].map(LIBELLES_DEP["emplacement"]),
-        "Volume (m³)": dep.loc[est_depot, "volume_m3"],
+        "Longueur (m)": dep.loc[est_depot, "longueur"], "Largeur (m)": dep.loc[est_depot, "largeur"],
+        "Hauteur (m)": dep.loc[est_depot, "hauteur"], "Volume (m³)": dep.loc[est_depot, "volume_m3"],
         "Déchets dominants": libelles(dep.loc[est_depot, "dechets_dominants"], LIBELLES_DEP["dechets_dominants"]),
         "Observé sur place": libelles(dep.loc[est_depot, "pratiques"], LIBELLES_DEP["pratiques"]),
         "Accès camion": dep.loc[est_depot, "acces"].map(LIBELLES_DEP["acces"]),
         "Proposé caractérisation": dep.loc[est_depot, "retenu"].map(LIBELLES_DEP["oui_non"]),
+        "Observations": dep.loc[est_depot, "observations"], "Photo": dep.loc[est_depot, "photo_lien"],
         "Enquêteur": dep.loc[est_depot, "enqueteur"]})
-    st.dataframe(td, hide_index=True, width="stretch")
+    lien_photo = {"Photo": st.column_config.LinkColumn("Photo", display_text="Voir la photo")}
+    st.dataframe(td, hide_index=True, width="stretch", column_config=lien_photo)
 
     rubrique("Marchés, hôtels, restaurants et quais de pêche")
     te = pd.DataFrame({
@@ -835,8 +865,8 @@ with o_dep:
         "Évacuation": libelles(etab["evacuation"], LIBELLES_DEP["evacuation"]),
         "Accord pour le suivi": etab["accord_suivi"].map(LIBELLES_DEP["oui_non"]),
         "Proposé caractérisation": etab["retenu"].map(LIBELLES_DEP["oui_non"]),
-        "Enquêteur": etab["enqueteur"]})
-    st.dataframe(te, hide_index=True, width="stretch")
+        "Observations": etab["observations"], "Photo": etab["photo_lien"], "Enquêteur": etab["enqueteur"]})
+    st.dataframe(te, hide_index=True, width="stretch", column_config=lien_photo)
 
     codes_d = dep.loc[dep["code"] != "", "code"]
     doublons = dep[dep["code"].isin(codes_d[codes_d.duplicated()])]
@@ -854,9 +884,10 @@ with o_dep:
 
 # ---------------- Acteurs informels
 with o_act:
-    st.caption("Formulaire Kobo « Acteurs de la pré-collecte et de la récupération ». "
-               "Plan d'action : 30 personnes à interroger par pôle.")
     ok = act[act["consentement"] == "oui"]
+    st.caption("Formulaire Kobo « Acteurs de la pré-collecte et de la récupération ». "
+               "Plan d'action : 30 personnes à interroger par pôle. "
+               f"{int((act['consentement'] == 'non').sum())} refus enregistrés.")
     c = st.columns(5)
     for col, (nom_p, code_p) in zip(c[:2], [(POLES["thies"], "thies"), (POLES["nord"], "nord")]):
         n = int((ok["pole_nom"] == nom_p).sum())
@@ -896,6 +927,8 @@ with o_act:
             "Prix de vente moyen (FCFA/kg)": ("Prix de vente", "mean")}).round(0).reset_index()
               .sort_values("kg/semaine (total)", ascending=False))
         st.dataframe(sm, hide_index=True, width="stretch")
+        with st.expander("Détail des matériaux déclarés (avec « Vendu à »)"):
+            st.dataframe(mat, hide_index=True, width="stretch")
 
     rubrique("Liste des acteurs interrogés")
     tl = pd.DataFrame({
@@ -904,10 +937,14 @@ with o_act:
         "Moyen de travail": ok["moyen"].map(LIBELLES_ACT["moyen"]),
         "Ménages desservis": ok["nb_menages"], "Tarif mensuel (FCFA)": ok["tarif"],
         "Vidage des déchets": libelles(ok["destination"], LIBELLES_ACT["destination"]),
+        "Lieux de récupération ou d'achat": libelles(ok["lieux"], LIBELLES_ACT["lieux"]),
         "Destination finale": libelles(ok["destination_finale"], LIBELLES_ACT["destination_finale"]),
         "Difficultés": libelles(ok["difficultes"], LIBELLES_ACT["difficultes"]),
+        "Observations": ok["observations"], "Photo 1": ok["photo1_lien"], "Photo 2": ok["photo2_lien"],
         "Enquêteur": ok["enqueteur"]})
-    st.dataframe(tl, hide_index=True, width="stretch")
+    st.dataframe(tl, hide_index=True, width="stretch", column_config={
+        "Photo 1": st.column_config.LinkColumn("Photo 1", display_text="Voir"),
+        "Photo 2": st.column_config.LinkColumn("Photo 2", display_text="Voir")})
     st.download_button("Télécharger les acteurs (Excel)",
                        vers_excel({"Acteurs": tl, "Matériaux": mat}), "acteurs_informels.xlsx")
 
