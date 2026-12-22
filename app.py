@@ -323,8 +323,8 @@ def coords_gps(d, brut_d, colonne):
         d["lat"] = d["lon"] = np.nan
     if brut_d is not None and "_geolocation" in brut_d.columns:
         geo = brut_d["_geolocation"].apply(lambda v: v if isinstance(v, list) and len(v) == 2 else [None, None])
-        d["lat"] = d["lat"].fillna(pd.to_numeric(geo.str[0], errors="coerce").values)
-        d["lon"] = d["lon"].fillna(pd.to_numeric(geo.str[1], errors="coerce").values)
+        d["lat"] = d["lat"].fillna(pd.Series(pd.to_numeric(geo.str[0], errors="coerce").values, index=d.index))
+        d["lon"] = d["lon"].fillna(pd.Series(pd.to_numeric(geo.str[1], errors="coerce").values, index=d.index))
     return d
 
 
