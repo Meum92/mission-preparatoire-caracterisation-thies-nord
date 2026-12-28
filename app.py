@@ -608,12 +608,12 @@ with o_av:
         ligne["dont absent ou cérémonie"] = int(abs_c[code])
         ligne["dont activité à domicile"] = int(act_c[code])
         # avancement terrain : titulaires + non-eligibles, sur la cible de 100 par commune
-        ligne["Avancement"] = min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0)
+        ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
     st.dataframe(t_av, hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(
-                     "Avancement", format="percentage", min_value=0, max_value=1,
+                     "Avancement", format="%d %%", min_value=0, max_value=100,
                      help="(Titulaires + non éligibles) / 100")})
 
     g1, g2 = st.columns([3, 2])
