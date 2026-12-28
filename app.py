@@ -590,6 +590,11 @@ with o_av:
     ref_c = df[df["consentement"] == "non"].groupby("commune").size().reindex(communes, fill_value=0)
     inel_c = (df[(df["consentement"] == "oui") & (df["eligible"] == "non")]
               .groupby("commune").size().reindex(communes, fill_value=0))
+    accord = df[df["consentement"] == "oui"]
+    abs_c = (accord[accord["resident_periode"] == "non"]
+             .groupby("commune").size().reindex(communes, fill_value=0))
+    act_c = (accord[accord["activite_domicile"] == "oui"]
+             .groupby("commune").size().reindex(communes, fill_value=0))
     lignes = []
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
@@ -600,6 +605,8 @@ with o_av:
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
         ligne["Non éligibles"] = int(inel_c[code])
+        ligne["dont absent ou cérémonie"] = int(abs_c[code])
+        ligne["dont activité à domicile"] = int(act_c[code])
         ligne["Avancement"] = min(tab.loc[code].sum() / CIBLE_COMMUNE, 1.0)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
