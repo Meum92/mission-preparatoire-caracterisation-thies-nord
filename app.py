@@ -581,7 +581,7 @@ with o_av:
     fiche(c[4], "Fiches à reprendre", f"{nb_anom}", "voir l'onglet Qualité",
           "alerte" if nb_anom else "normal")
 
-    rubrique("Recrutement par commune : titulaires, réserve, visites, refus et non-éligibles")
+    rubrique("Recrutement par commune")
     tab = (rec[rec["statut_menage"] == "titulaire"]
            .groupby(["commune", "standing"]).size().unstack(fill_value=0)
            .reindex(index=communes, columns=list(STANDINGS), fill_value=0))
@@ -590,11 +590,6 @@ with o_av:
     ref_c = df[df["consentement"] == "non"].groupby("commune").size().reindex(communes, fill_value=0)
     inel_c = (df[(df["consentement"] == "oui") & (df["eligible"] == "non")]
               .groupby("commune").size().reindex(communes, fill_value=0))
-    accord = df[df["consentement"] == "oui"]
-    abs_c = (accord[accord["resident_periode"] == "non"]
-             .groupby("commune").size().reindex(communes, fill_value=0))
-    act_c = (accord[accord["activite_domicile"] == "oui"]
-             .groupby("commune").size().reindex(communes, fill_value=0))
     lignes = []
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
@@ -604,9 +599,6 @@ with o_av:
         ligne["Réserve (10)"] = int(res[code])
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
-        ligne["Non éligibles"] = int(inel_c[code])
-        ligne["dont absent ou cérémonie"] = int(abs_c[code])
-        ligne["dont activité à domicile"] = int(act_c[code])
         # avancement terrain : titulaires + non-eligibles, sur la cible de 100 par commune
         ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
