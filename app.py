@@ -570,13 +570,11 @@ with o_av:
     n_res = int((rec["statut_menage"] == "reserve").sum())
     n_vis = len(df)
     n_ref = int((df["consentement"] == "non").sum())
-    n_inel = int(((df["consentement"] == "oui") & (df["eligible"] == "non")).sum())
     c = st.columns(5)
     fiche(c[0], "Titulaires", f"{n_tit}", f"sur {cible_tit} · {n_tit / max(cible_tit, 1):.0%}", "normal")
     fiche(c[1], "Réserve", f"{n_res}", f"sur {cible_res} · {n_res / max(cible_res, 1):.0%}", "normal")
     fiche(c[2], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
-    fiche(c[3], "Refus et non-éligibles", f"{n_ref + n_inel}",
-          f"{n_ref} refus · {n_inel} non éligibles")
+    fiche(c[3], "Refus", f"{n_ref}", "ménages qui ont refusé de participer")
     nb_anom = 0 if anom.empty else len(anom)
     fiche(c[4], "Fiches à reprendre", f"{nb_anom}", "voir l'onglet Qualité",
           "alerte" if nb_anom else "normal")
