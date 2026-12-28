@@ -581,11 +581,15 @@ with o_av:
     fiche(c[4], "Fiches à reprendre", f"{nb_anom}", "voir l'onglet Qualité",
           "alerte" if nb_anom else "normal")
 
-    rubrique("Titulaires recrutés par commune et par standing")
+    rubrique("Recrutement par commune : titulaires, réserve, visites, refus et non-éligibles")
     tab = (rec[rec["statut_menage"] == "titulaire"]
            .groupby(["commune", "standing"]).size().unstack(fill_value=0)
            .reindex(index=communes, columns=list(STANDINGS), fill_value=0))
     res = rec[rec["statut_menage"] == "reserve"].groupby("commune").size().reindex(communes, fill_value=0)
+    vis_c = df.groupby("commune").size().reindex(communes, fill_value=0)
+    ref_c = df[df["consentement"] == "non"].groupby("commune").size().reindex(communes, fill_value=0)
+    inel_c = (df[(df["consentement"] == "oui") & (df["eligible"] == "non")]
+              .groupby("commune").size().reindex(communes, fill_value=0))
     lignes = []
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
@@ -593,6 +597,9 @@ with o_av:
             ligne[nom] = int(tab.loc[code, s])
         ligne["Titulaires (100)"] = int(tab.loc[code].sum())
         ligne["Réserve (10)"] = int(res[code])
+        ligne["Visités"] = int(vis_c[code])
+        ligne["Refus"] = int(ref_c[code])
+        ligne["Non éligibles"] = int(inel_c[code])
         ligne["Avancement"] = min(tab.loc[code].sum() / CIBLE_COMMUNE, 1.0)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
