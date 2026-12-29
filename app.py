@@ -19,7 +19,8 @@ st.set_page_config(page_title="Suivi caractérisation - Thiès et Nord/Saint-Lou
 # =====================================================================
 # REFERENTIEL
 # =====================================================================
-UID_RECRUTEMENT = "avtc7cNZqLR4uHZcAivfBK"  # Recrutement des menages - MODECOM
+UID_RECRUTEMENT = "aBnqhKUokqwXJKTX55SZ7H"  # Recrutement des menages - NV (formulaire modifie, 29/12)
+UID_RECRUTEMENT_ANCIEN = "avtc7cNZqLR4uHZcAivfBK"  # premiere version : ses fiches restent comptees
 UID_DEPOTS = "asA3NFn6yaFp5FfwNBPLgB"       # Depots sauvages et activites economiques
 UID_ACTEURS = "aJwz2RxDWaGZuDpYTz8XPn"      # Acteurs de la pre-collecte et de la recuperation
 # anciennes versions des formulaires, remplacees : ignorees si elles restent dans les secrets
@@ -166,8 +167,10 @@ def secrets_kobo():
     def uid(cle, defaut):
         v = str(sec.get(cle, "") or "").strip()
         return defaut if not v or v in UID_REMPLACES else v
+    uid_rec = uid("uid_recrutement", UID_RECRUTEMENT)
     return {"url": sec.get("url", URL_KOBO), "token": sec.get("token", ""),
-            "uid": uid("uid_recrutement", UID_RECRUTEMENT),
+            "uid": UID_RECRUTEMENT if uid_rec == UID_RECRUTEMENT_ANCIEN else uid_rec,
+            "uid_ancien": UID_RECRUTEMENT_ANCIEN,
             "uid_depots": uid("uid_depots", UID_DEPOTS),
             "uid_acteurs": uid("uid_acteurs", UID_ACTEURS),
             "uid_carac": sec.get("uid_caracterisation", "")}
@@ -176,10 +179,15 @@ def secrets_kobo():
 # =====================================================================
 # NORMALISATION
 # =====================================================================
-def normaliser(brut):
+def aplatir(brut):
+    """Retire le prefixe de groupe des colonnes Kobo (groupe/question -> question)."""
     df = brut.copy()
     df.columns = [str(c).split("/")[-1] for c in df.columns]
-    df = df.loc[:, ~df.columns.duplicated()]
+    return df.loc[:, ~df.columns.duplicated()]
+
+
+def normaliser(brut):
+    df = aplatir(brut)
     df = df.rename(columns={k: v for k, v in RENOMMAGE_RECRUTEMENT.items() if v not in df.columns})
     for c in ["enqueteur", "pole", "commune", "quartier", "standing", "gps", "consentement",
               "eligible", "statut_menage", "code_menage", "tel1", "nom_chef", "logement",
@@ -190,14 +198,17 @@ def normaliser(brut):
     for c in ["num_ordre", "nb_total"]:
         df[c] = pd.to_numeric(df.get(c), errors="coerce")
     for c in df.columns:
-        if df[c].dtype == object:
+        if df[c].dtype == object or pd.api.types.is_string_dtype(df[c]):
             df[c] = df[c].fillna("").astype(str).str.strip()
 
-    # l'eligibilite est recalculee si la colonne calculee manque
-    if (df["eligible"] == "").all():
-        ok = ((df["consentement"] == "oui") & (df["resident_periode"] == "oui") &
-              (df["activite_domicile"] == "non"))
-        df["eligible"] = np.where(ok, "oui", "non")
+    # eligibilite : champ calcule de l'ancien formulaire, sinon recalculee avec ses criteres.
+    # Le nouveau formulaire (NV) n'a plus de criteres : le menage qui accepte est eligible.
+    vide = df["eligible"] == ""
+    a_criteres = (df["resident_periode"] != "") | (df["activite_domicile"] != "")
+    ok = ((df["consentement"] == "oui") & (df["resident_periode"] == "oui") &
+          (df["activite_domicile"] == "non"))
+    df.loc[vide & a_criteres, "eligible"] = np.where(ok, "oui", "non")[vide & a_criteres]
+    df.loc[vide & ~a_criteres, "eligible"] = np.where(df["consentement"] == "oui", "oui", "non")[vide & ~a_criteres]
 
     df["commune_nom"] = df["commune"].map(lambda c: COMMUNES.get(c, (c,))[0])
     df["pole_nom"] = df["pole"].map(POLES).fillna(df["commune"].map(
@@ -484,7 +495,9 @@ brut_act = None
 if source == "KoboToolbox":
     token = sec["token"] or st.sidebar.text_input("Jeton d'API Kobo", type="password",
                                                    help="Kobo : Compte, Sécurité, Jeton d'API")
-    uid = st.sidebar.text_input("Formulaire recrutement des ménages", sec["uid"])
+    uid = st.sidebar.text_input("Formulaire recrutement des ménages (nouveau)", sec["uid"])
+    uid_anc = st.sidebar.text_input("Formulaire recrutement des ménages (première version)",
+                                    sec["uid_ancien"])
     uid_dep = st.sidebar.text_input("Formulaire dépôts sauvages et activités économiques",
                                     sec["uid_depots"])
     uid_act = st.sidebar.text_input("Formulaire acteurs de la pré-collecte et de la récupération",
@@ -492,10 +505,21 @@ if source == "KoboToolbox":
     if st.sidebar.button("Actualiser", width="stretch"):
         charger_kobo.clear()
     if token:
-        try:
-            brut, maj = charger_kobo(sec["url"], token, uid)
-        except Exception as e:
-            st.sidebar.error(f"Lecture du formulaire de recrutement impossible : {e}")
+        parts = []
+        for nom, u in (("nouveau", uid), ("première version", uid_anc)):
+            if not u.strip():
+                continue
+            try:
+                b, maj_u = charger_kobo(sec["url"], token, u.strip())
+                if not b.empty:
+                    b = aplatir(b)
+                    b["formulaire"] = nom
+                    parts.append(b)
+                maj = maj or maj_u
+            except Exception as e:
+                st.sidebar.error(f"Lecture du formulaire de recrutement ({nom}) impossible : {e}")
+        if parts:
+            brut = pd.concat(parts, ignore_index=True)
         try:
             brut_dep, _ = charger_kobo(sec["url"], token, uid_dep)
         except Exception as e:
