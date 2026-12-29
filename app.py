@@ -47,10 +47,11 @@ COMMUNES = {
     "RBT": ("Ross-Béthio", "dagana", "nord"),
 }
 STANDINGS = {"E": "Élevé", "M": "Moyen", "F": "Faible"}
-# Plan d'action SEGU : 100 titulaires par commune (20 / 40 / 40 selon le standing,
-# repartition par standing non precisee) et 10 menages de reserve par commune.
-CIBLE_COMMUNE = 100
-CIBLE_RESERVE = 10
+# Sur le terrain, la question "Statut" du formulaire sert a distinguer le logement :
+# "titulaire" = proprietaire, "reserve" = locataire (precision de l'equipe, 29/12).
+# Cible : 110 menages recrutes par commune (100 + 10 du plan), proprietaires et locataires ensemble.
+CIBLE_COMMUNE = 110
+LIB_STATUT = {"titulaire": "Propriétaire", "reserve": "Locataire"}
 
 LIBELLES = {
     "logement": {"villa_etage": "Villa / immeuble", "maison_basse": "Maison basse en dur",
@@ -214,7 +215,7 @@ def normaliser(brut):
     df["pole_nom"] = df["pole"].map(POLES).fillna(df["commune"].map(
         lambda c: POLES.get(COMMUNES[c][2]) if c in COMMUNES else ""))
     df["standing_nom"] = df["standing"].map(STANDINGS).fillna(df["standing"])
-    df["statut_nom"] = df["statut_menage"].map({"titulaire": "Titulaire", "reserve": "Réserve"}).fillna("")
+    df["statut_nom"] = df["statut_menage"].map(LIB_STATUT).fillna("")
 
     debut = pd.to_datetime(df.get("start", pd.Series("", index=df.index)), errors="coerce", utc=True)
     sub = pd.to_datetime(df["_submission_time"], errors="coerce", utc=True)
@@ -255,7 +256,7 @@ def controler(df):
     ajoute(df["code_menage"].isin(codes[codes.duplicated()]) & rec, "Code ménage en double",
            lambda r: "Même code attribué à plusieurs ménages")
     ajoute((df["eligible"] == "oui") & (df["consentement"] == "oui") & (df["statut_menage"] == ""),
-           "Ménage éligible sans statut", lambda r: "Titulaire ou réserve non renseigné, pas de code")
+           "Ménage éligible sans statut", lambda r: "Propriétaire ou locataire non renseigné, pas de code")
     ajoute(rec & df["lat"].isna(), "GPS manquant", lambda r: "Position de la maison non enregistrée")
     ajoute(rec & (df["quartier"] == ""), "Quartier vide", lambda r: "Quartier ou village non saisi")
     ajoute(rec & (df["tel1"] == ""), "Téléphone manquant", lambda r: "Téléphone principal non saisi")
@@ -544,7 +545,7 @@ elif source == "Fichier exporté":
 bandeau("Suivi de la campagne de caractérisation des déchets : Pôles Thiès et Nord/Saint-Louis",
         "Phase 1 : recrutement des ménages (21 au 27 décembre 2026) · "
         "Phase 2 : caractérisation à la source (5 au 12 janvier 2027)",
-        "13 communes · cible 1 300 titulaires (20 / 40 / 40 par commune) et 130 ménages de réserve")
+        "13 communes · cible 1 430 ménages recrutés (110 par commune), propriétaires et locataires")
 
 sans_donnees = brut is None or brut.empty
 if sans_donnees:
@@ -588,23 +589,24 @@ o_av, o_carte, o_quart, o_qual, o_enq, o_prof, o_liste, o_dep, o_act, o_carac = 
 with o_av:
     import plotly.express as px
 
-    cible_tit = CIBLE_COMMUNE * len(communes)
-    cible_res = CIBLE_RESERVE * len(communes)
-    n_tit = int((rec["statut_menage"] == "titulaire").sum())
-    n_res = int((rec["statut_menage"] == "reserve").sum())
+    cible = CIBLE_COMMUNE * len(communes)
+    n_rec = len(rec)
+    n_pro = int((rec["statut_menage"] == "titulaire").sum())
+    n_loc = int((rec["statut_menage"] == "reserve").sum())
     n_vis = len(df)
     n_ref = int((df["consentement"] == "non").sum())
-    c = st.columns(4)
-    fiche(c[0], "Titulaires", f"{n_tit}", f"sur {cible_tit} · {n_tit / max(cible_tit, 1):.0%}", "normal")
-    fiche(c[1], "Réserve", f"{n_res}", f"sur {cible_res} · {n_res / max(cible_res, 1):.0%}", "normal")
-    fiche(c[2], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
-    fiche(c[3], "Refus", f"{n_ref}", "ménages qui ont refusé de participer")
+    c = st.columns(5)
+    fiche(c[0], "Ménages recrutés", f"{n_rec}", f"sur {cible} · {n_rec / max(cible, 1):.0%}", "normal")
+    fiche(c[1], "Propriétaires", f"{n_pro}", "logement qui leur appartient")
+    fiche(c[2], "Locataires", f"{n_loc}", "en location")
+    fiche(c[3], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
+    fiche(c[4], "Refus", f"{n_ref}", "ménages qui ont refusé de participer")
 
     rubrique("Recrutement par commune")
-    tab = (rec[rec["statut_menage"] == "titulaire"]
-           .groupby(["commune", "standing"]).size().unstack(fill_value=0)
+    tab = (rec.groupby(["commune", "standing"]).size().unstack(fill_value=0)
            .reindex(index=communes, columns=list(STANDINGS), fill_value=0))
-    res = rec[rec["statut_menage"] == "reserve"].groupby("commune").size().reindex(communes, fill_value=0)
+    pro_c = rec[rec["statut_menage"] == "titulaire"].groupby("commune").size().reindex(communes, fill_value=0)
+    loc_c = rec[rec["statut_menage"] == "reserve"].groupby("commune").size().reindex(communes, fill_value=0)
     vis_c = df.groupby("commune").size().reindex(communes, fill_value=0)
     ref_c = df[df["consentement"] == "non"].groupby("commune").size().reindex(communes, fill_value=0)
     inel_c = (df[(df["consentement"] == "oui") & (df["eligible"] == "non")]
@@ -614,28 +616,29 @@ with o_av:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
         for s, nom in STANDINGS.items():
             ligne[nom] = int(tab.loc[code, s])
-        ligne["Titulaires (100)"] = int(tab.loc[code].sum())
-        ligne["Réserve (10)"] = int(res[code])
+        ligne["Propriétaires"] = int(pro_c[code])
+        ligne["Locataires"] = int(loc_c[code])
+        ligne["Recrutés (110)"] = int(tab.loc[code].sum())
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
-        # avancement terrain : titulaires + non-eligibles, sur la cible de 100 par commune
+        # avancement terrain : recrutes + non-eligibles, sur la cible de 110 par commune
         ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
     st.dataframe(t_av, hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
-                     help="(Titulaires + non éligibles) / 100")})
+                     help="(Ménages recrutés + non éligibles) / 110")})
 
     g1, g2 = st.columns([3, 2])
     with g1:
-        rubrique("Titulaires par standing")
+        rubrique("Ménages recrutés par standing")
         long = []
         for code in communes:
             for s, nom in STANDINGS.items():
                 long.append({"Commune": COMMUNES[code][0], "Standing": nom,
-                             "Titulaires": int(tab.loc[code, s])})
-        fig = px.bar(pd.DataFrame(long), x="Commune", y="Titulaires", color="Standing",
+                             "Ménages": int(tab.loc[code, s])})
+        fig = px.bar(pd.DataFrame(long), x="Commune", y="Ménages", color="Standing",
                      color_discrete_map=COUL_STANDING)
         fig.add_hline(y=CIBLE_COMMUNE, line_dash="dot", line_color=TEXTE_DOUX)
         fig.update_yaxes(title=None)
@@ -715,15 +718,15 @@ with o_quart:
                "standing et géolocalisés. La position est le centre des ménages visités.")
     if True:
         q = (df[df["quartier"] != ""].groupby(["commune_nom", "standing_nom", "quartier"])
-             .agg(Visités=("quartier", "size"), Titulaires=("statut_menage", lambda s: (s == "titulaire").sum()),
-                  Réserve=("statut_menage", lambda s: (s == "reserve").sum()),
+             .agg(Visités=("quartier", "size"), Propriétaires=("statut_menage", lambda s: (s == "titulaire").sum()),
+                  Locataires=("statut_menage", lambda s: (s == "reserve").sum()),
                   Latitude=("lat", "mean"), Longitude=("lon", "mean"),
                   Enquêteurs=("enqueteur", lambda s: ", ".join(sorted(set(s) - {""}))))
              .reset_index().rename(columns={"commune_nom": "Commune", "standing_nom": "Standing",
                                             "quartier": "Quartier"}))
         if q.empty:
-            q = pd.DataFrame(columns=["Commune", "Standing", "Quartier", "Visités", "Titulaires",
-                                      "Réserve", "Latitude", "Longitude", "Enquêteurs"])
+            q = pd.DataFrame(columns=["Commune", "Standing", "Quartier", "Visités", "Propriétaires",
+                                      "Locataires", "Latitude", "Longitude", "Enquêteurs"])
         q["Latitude"], q["Longitude"] = q["Latitude"].round(5), q["Longitude"].round(5)
         nbq = q.groupby(["Commune", "Standing"]).size().unstack(fill_value=0)
         peu = [(c, s) for c in nbq.index for s in nbq.columns if 0 < nbq.loc[c, s] < 2]
