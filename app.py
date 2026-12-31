@@ -612,9 +612,8 @@ with o_av:
     n_ref = int((df["consentement"] == "non").sum())
     n_rep = int(((df["consentement"] == "oui") & (df["eligible"] == "non")).sum())
     c = st.columns(5)
-    fiche(c[0], "Ménages recrutés", f"{n_rec}",
-          f"sur {cible} · {n_rec / max(cible, 1):.0%}<br>{(n_rec + n_rep) / max(cible, 1):.0%} "
-          f"avec les {n_rep} à reprendre", "normal")
+    fiche(c[0], "Ont accepté", f"{n_rec + n_rep}",
+          f"sur {cible} · {(n_rec + n_rep) / max(cible, 1):.0%}<br>dont {n_rep} à vérifier", "normal")
     fiche(c[1], "Propriétaires", f"{n_pro}", "logement qui leur appartient")
     fiche(c[2], "Locataires", f"{n_loc}", "en location")
     fiche(c[3], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
@@ -636,10 +635,9 @@ with o_av:
     lignes = []
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
-        ligne["Total (110)"] = int(tab.loc[code].sum() + inel_c[code])
+        ligne["Ont accepté (110)"] = int(tab.loc[code].sum() + inel_c[code])
         for s, nom in STANDINGS.items():
             ligne[nom] = int(tab_f.loc[code, s])
-        ligne["Dont recrutés"] = int(tab.loc[code].sum())
         ligne["Propriétaires"] = int(pro_c[code])
         ligne["Locataires"] = int(loc_c[code])
         ligne["Visités"] = int(vis_c[code])
@@ -651,9 +649,9 @@ with o_av:
     st.dataframe(t_av, hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
-                     help="(Ménages recrutés + à reprendre) / 110")})
-    st.caption("Total et standings = ménages recrutés + ménages à reprendre. Avancement = total sur 110. À reprendre : ménages qui ont "
-               "accepté mais que l'ancien questionnaire a écartés ; leur fiche est à refaire dans le nouveau.")
+                     help="Ménages qui ont accepté / 110")})
+    st.caption("Ont accepté : tous les ménages qui ont dit oui. À vérifier : ceux que l'ancien questionnaire a "
+               "écartés (absence du 5 au 12 janvier ou activité à domicile), leur statut n'est pas encore connu.")
 
     g1, g2 = st.columns([3, 2])
     with g1:
