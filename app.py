@@ -621,14 +621,15 @@ with o_av:
         ligne["Recrutés (110)"] = int(tab.loc[code].sum())
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
-        # avancement terrain : recrutes + non-eligibles, sur la cible de 110 par commune
-        ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
+        ligne["Non éligibles"] = int(inel_c[code])
+        # avancement : menages recrutes seulement, sur la cible de 110 par commune
+        ligne["Avancement"] = round(min(tab.loc[code].sum() / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
     st.dataframe(t_av, hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
-                     help="(Ménages recrutés + non éligibles) / 110")})
+                     help="Ménages recrutés / 110")})
 
     g1, g2 = st.columns([3, 2])
     with g1:
