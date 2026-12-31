@@ -650,8 +650,6 @@ with o_av:
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
                      help="Ménages qui ont accepté / 110")})
-    st.caption("Ont accepté : tous les ménages qui ont dit oui. À vérifier : ceux que l'ancien questionnaire a "
-               "écartés (absence du 5 au 12 janvier ou activité à domicile), leur statut n'est pas encore connu.")
 
     g1, g2 = st.columns([3, 2])
     with g1:
