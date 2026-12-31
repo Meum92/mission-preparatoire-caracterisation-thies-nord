@@ -237,6 +237,21 @@ def normaliser(brut):
     return df
 
 
+def retirer_anciennes(df):
+    """Menage repris dans le nouveau questionnaire : son ancienne fiche non eligible n'est plus comptee.
+    Rapprochement par commune et telephone (9 derniers chiffres)."""
+    if "formulaire" not in df.columns:
+        return df
+    tel = (df["tel1"].astype(str).str.replace(r"\.0$", "", regex=True)
+           .str.replace(r"\D", "", regex=True).str[-9:])
+    cle = df["commune"] + "|" + tel
+    valide = tel.str.len() == 9
+    reprises = set(cle[(df["formulaire"] == "nouveau") & valide])
+    ancienne = ((df["formulaire"] == "première version") & (df["consentement"] == "oui") &
+                (df["eligible"] == "non") & valide & cle.isin(reprises))
+    return df[~ancienne].copy()
+
+
 # =====================================================================
 # CONTROLES QUALITE
 # =====================================================================
@@ -551,7 +566,7 @@ sans_donnees = brut is None or brut.empty
 if sans_donnees:
     brut = pd.DataFrame()
 
-df_tout = normaliser(brut)
+df_tout = retirer_anciennes(normaliser(brut))
 
 st.sidebar.header("Filtres")
 poles = st.sidebar.multiselect("Pôle", list(POLES.values()), default=list(POLES.values()))
@@ -595,8 +610,11 @@ with o_av:
     n_loc = int((rec["statut_menage"] == "reserve").sum())
     n_vis = len(df)
     n_ref = int((df["consentement"] == "non").sum())
+    n_rep = int(((df["consentement"] == "oui") & (df["eligible"] == "non")).sum())
     c = st.columns(5)
-    fiche(c[0], "Ménages recrutés", f"{n_rec}", f"sur {cible} · {n_rec / max(cible, 1):.0%}", "normal")
+    fiche(c[0], "Ménages recrutés", f"{n_rec}",
+          f"sur {cible} · {n_rec / max(cible, 1):.0%}<br>{(n_rec + n_rep) / max(cible, 1):.0%} "
+          f"avec les {n_rep} à reprendre", "normal")
     fiche(c[1], "Propriétaires", f"{n_pro}", "logement qui leur appartient")
     fiche(c[2], "Locataires", f"{n_loc}", "en location")
     fiche(c[3], "Ménages visités", f"{n_vis}", "toutes fiches confondues")
@@ -621,15 +639,17 @@ with o_av:
         ligne["Recrutés (110)"] = int(tab.loc[code].sum())
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
-        ligne["Non éligibles"] = int(inel_c[code])
-        # avancement : menages recrutes seulement, sur la cible de 110 par commune
-        ligne["Avancement"] = round(min(tab.loc[code].sum() / CIBLE_COMMUNE, 1.0) * 100)
+        ligne["À reprendre"] = int(inel_c[code])
+        # avancement : recrutes + menages a reprendre dans le nouveau questionnaire, sur 110 par commune
+        ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
     t_av = pd.DataFrame(lignes)
     st.dataframe(t_av, hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
-                     help="Ménages recrutés / 110")})
+                     help="(Ménages recrutés + à reprendre) / 110")})
+    st.caption("Avancement = ménages recrutés + ménages à reprendre, sur 110. À reprendre : ménages qui ont "
+               "accepté mais que l'ancien questionnaire a écartés ; leur fiche est à refaire dans le nouveau.")
 
     g1, g2 = st.columns([3, 2])
     with g1:
