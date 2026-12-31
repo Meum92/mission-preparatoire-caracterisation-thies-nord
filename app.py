@@ -629,17 +629,22 @@ with o_av:
     ref_c = df[df["consentement"] == "non"].groupby("commune").size().reindex(communes, fill_value=0)
     inel_c = (df[(df["consentement"] == "oui") & (df["eligible"] == "non")]
               .groupby("commune").size().reindex(communes, fill_value=0))
+    # total = recrutes + menages a reprendre (leur standing est connu, pas leur statut)
+    faits = df[df["recrute"] | ((df["consentement"] == "oui") & (df["eligible"] == "non"))]
+    tab_f = (faits.groupby(["commune", "standing"]).size().unstack(fill_value=0)
+             .reindex(index=communes, columns=list(STANDINGS), fill_value=0))
     lignes = []
     for code in communes:
         ligne = {"Commune": COMMUNES[code][0], "Pôle": POLES[COMMUNES[code][2]]}
+        ligne["Total (110)"] = int(tab.loc[code].sum() + inel_c[code])
         for s, nom in STANDINGS.items():
-            ligne[nom] = int(tab.loc[code, s])
+            ligne[nom] = int(tab_f.loc[code, s])
+        ligne["Dont recrutés"] = int(tab.loc[code].sum())
+        ligne["Dont à reprendre"] = int(inel_c[code])
         ligne["Propriétaires"] = int(pro_c[code])
         ligne["Locataires"] = int(loc_c[code])
-        ligne["Recrutés (110)"] = int(tab.loc[code].sum())
         ligne["Visités"] = int(vis_c[code])
         ligne["Refus"] = int(ref_c[code])
-        ligne["À reprendre"] = int(inel_c[code])
         # avancement : recrutes + menages a reprendre dans le nouveau questionnaire, sur 110 par commune
         ligne["Avancement"] = round(min((tab.loc[code].sum() + inel_c[code]) / CIBLE_COMMUNE, 1.0) * 100)
         lignes.append(ligne)
@@ -648,7 +653,7 @@ with o_av:
                  column_config={"Avancement": st.column_config.ProgressColumn(
                      "Avancement", format="%d %%", min_value=0, max_value=100,
                      help="(Ménages recrutés + à reprendre) / 110")})
-    st.caption("Avancement = ménages recrutés + ménages à reprendre, sur 110. À reprendre : ménages qui ont "
+    st.caption("Total et standings = ménages recrutés + ménages à reprendre. Avancement = total sur 110. À reprendre : ménages qui ont "
                "accepté mais que l'ancien questionnaire a écartés ; leur fiche est à refaire dans le nouveau.")
 
     g1, g2 = st.columns([3, 2])
